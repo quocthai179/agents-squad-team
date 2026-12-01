@@ -752,6 +752,27 @@ class GitEndToEndTest(unittest.TestCase):
         self.assertNotIn("FAKE-S3cret", md)
         self.assertIn("withheld-config", md)
 
+    def test_local_password_keys_are_redacted_whole(self):
+        self.write("src/price.py", self.FIXED)
+        self.commit_all("fix")
+        self.git("config", "sendemail.smtpPass", "PlainSMTPpw123")
+        self.git("config", "imap.pass", "ImapPw456")
+        self.git("config", "gitlab.oauth-token", "abcdefXYZ987")
+        self.git("config", "deploy.api-key", "FAKEapiKEY42")
+        res = self.guard("--committed", "--md", os.path.join(self.work, "guard.md"),
+                         "--json", os.path.join(self.work, "guard.json"))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        outputs = {}
+        for name in ("guard.md", "guard.json"):
+            with open(os.path.join(self.work, name), encoding="utf-8") as fh:
+                outputs[name] = fh.read()
+            for secret in ("PlainSMTPpw123", "ImapPw456", "abcdefXYZ987", "FAKEapiKEY42"):
+                self.assertNotIn(secret, outputs[name])
+        self.assertIn("sendemail.smtppass=<redacted, 14 chars>", outputs["guard.md"])
+        # command-bearing keys whose names end in "pass" stay readable
+        self.assertEqual(dg.redact("core.askpass", "/usr/bin/ksshaskpass"), "/usr/bin/ksshaskpass")
+        self.assertEqual(dg.redact("user.signingkey", "ABCD1234"), "ABCD1234")
+
     def test_only_origin_base_counts_as_published(self):
         self.write(self.PLAN, json.dumps(plan_dict(base="release", base_sha=self.base_sha)))
         self.git("update-ref", "refs/remotes/other/release", self.base_sha)

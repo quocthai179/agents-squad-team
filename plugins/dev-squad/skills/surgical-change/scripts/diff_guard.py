@@ -545,7 +545,10 @@ PUSH_KEY_RE = re.compile(r"core\.(hookspath|sshcommand|askpass|gitproxy)|remote\
                          r"|http\..+|push\..+", re.I | re.S)
 # Keys whose whole value is a secret and never a command. Command-bearing keys (sshCommand, receivepack,
 # credential helpers, ...) are never masked whole: only the token substrings in them are, so a command stays visible.
-SECRET_KEY_RE = re.compile(r"extraheader$|\.(password|token|secret|cookiefile)$", re.I | re.S)
+# Matched on the last key segment, so documented plaintext-password keys (sendemail.smtpPass, imap.pass) and
+# ad-hoc names (gitlab.oauth-token, x.api_key) are caught; command keys such as core.askpass are not.
+SECRET_KEY_RE = re.compile(r"extraheader$|smtppass$|(^|[.\-_])(pass(word|wd)?|pwd|token|secret|cookiefile"
+                           r"|api[-_]?key|private[-_]?key|access[-_]?key)$", re.I | re.S)
 # Each pattern masks only a run of credential characters, never shell syntax ($ ( ) { } ; | & ` < > quotes or
 # spaces), so masking cannot hide a command. URL userinfo stops at the first '/' (a valid URL percent-encodes it).
 CRED = r"[A-Za-z0-9._~%+=-]"

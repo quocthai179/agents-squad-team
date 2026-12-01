@@ -785,6 +785,8 @@ class GitEndToEndTest(unittest.TestCase):
         out = subprocess.run(["git", "help", "--config-for-completion"], capture_output=True, text=True).stdout
         if not out.strip():
             self.skipTest("git help --config-for-completion unavailable")
+        # The allowed set was checked against git 2.43; a newer git that documents another matching key must be
+        # reviewed (does its value run a command?) and then added here.
         matched = {k.lower() for k in out.split() if dg.SECRET_KEY_RE.search(k)}
         allowed = {"fetch.bundlecreationtoken", "gitcvs.dbpass", "http.cookiefile", "http.extraheader", "imap.pass",
                    "sendemail.smtppass"}

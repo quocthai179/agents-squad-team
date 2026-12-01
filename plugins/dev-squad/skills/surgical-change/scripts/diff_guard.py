@@ -548,8 +548,8 @@ PUSH_KEY_RE = re.compile(r"core\.(hookspath|sshcommand|askpass|gitproxy)|remote\
 # Matched on the end of the variable name, which git lowercases, so documented plaintext-password keys
 # (sendemail.smtpPass, imap.pass, gitcvs.dbPass) and ad-hoc names (gitlab.oauthToken, x.clientSecret) are caught.
 # Checked against `git help --config-for-completion`: no documented command key matches (core.askpass is excluded).
-SECRET_KEY_RE = re.compile(r"extraheader$|cookiefile$|(?<!ask)(pass(word|wd|phrase)?|pwd|token|secret)$"
-                           r"|(api|private|access|secret)[-_]?key$", re.I | re.S)
+SECRET_KEY_RE = re.compile(r"extraheader$|cookiefile$|((?<!ask)pass(word|wd|phrase)?|pwd|token|secret)s?$"
+                           r"|(api|private|access|secret)[-_]?keys?$", re.I | re.S)
 # Sections whose variable name is user-chosen and whose value can be a command: never hidden whole.
 COMMAND_SECTION_RE = re.compile(r"(alias|pager)\.", re.I)
 # Each pattern masks only a run of credential characters, never shell syntax ($ ( ) { } ; | & ` < > quotes or

@@ -759,6 +759,8 @@ class GitEndToEndTest(unittest.TestCase):
         self.git("config", "imap.pass", "ImapPw456")
         self.git("config", "gitlab.oauth-token", "abcdefXYZ987")
         self.git("config", "deploy.api-key", "FAKEapiKEY42")
+        self.git("config", "gitcvs.dbPass", "FAKEcvsPw77")
+        self.git("config", "github.oauthToken", "FAKEoauth88")
         res = self.guard("--committed", "--md", os.path.join(self.work, "guard.md"),
                          "--json", os.path.join(self.work, "guard.json"))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -766,12 +768,27 @@ class GitEndToEndTest(unittest.TestCase):
         for name in ("guard.md", "guard.json"):
             with open(os.path.join(self.work, name), encoding="utf-8") as fh:
                 outputs[name] = fh.read()
-            for secret in ("PlainSMTPpw123", "ImapPw456", "abcdefXYZ987", "FAKEapiKEY42"):
+            for secret in ("PlainSMTPpw123", "ImapPw456", "abcdefXYZ987", "FAKEapiKEY42", "FAKEcvsPw77", "FAKEoauth88"):
                 self.assertNotIn(secret, outputs[name])
         self.assertIn("sendemail.smtppass=<redacted, 14 chars>", outputs["guard.md"])
         # command-bearing keys whose names end in "pass" stay readable
         self.assertEqual(dg.redact("core.askpass", "/usr/bin/ksshaskpass"), "/usr/bin/ksshaskpass")
         self.assertEqual(dg.redact("user.signingkey", "ABCD1234"), "ABCD1234")
+        for key, value in (("core.sshcommand", "ssh -i k"), ("credential.helper", "store"),
+                           ("remote.origin.receivepack", "git-receive-pack")):
+            self.assertEqual(dg.redact(key, value), value)
+        # an alias or pager named like a secret still shows its command
+        self.assertEqual(dg.redact("alias.pass", "!touch /tmp/x"), "!touch /tmp/x")
+        self.assertEqual(dg.redact("pager.token", "less -R"), "less -R")
+
+    def test_no_documented_command_key_is_hidden_whole(self):
+        out = subprocess.run(["git", "help", "--config-for-completion"], capture_output=True, text=True).stdout
+        if not out.strip():
+            self.skipTest("git help --config-for-completion unavailable")
+        matched = {k.lower() for k in out.split() if dg.SECRET_KEY_RE.search(k)}
+        allowed = {"fetch.bundlecreationtoken", "gitcvs.dbpass", "http.cookiefile", "http.extraheader", "imap.pass",
+                   "sendemail.smtppass"}
+        self.assertLessEqual(matched, allowed, "review any newly matched documented key before allowing it")
 
     def test_only_origin_base_counts_as_published(self):
         self.write(self.PLAN, json.dumps(plan_dict(base="release", base_sha=self.base_sha)))

@@ -545,10 +545,13 @@ PUSH_KEY_RE = re.compile(r"core\.(hookspath|sshcommand|askpass|gitproxy)|remote\
                          r"|http\..+|push\..+", re.I | re.S)
 # Keys whose whole value is a secret and never a command. Command-bearing keys (sshCommand, receivepack,
 # credential helpers, ...) are never masked whole: only the token substrings in them are, so a command stays visible.
-# Matched on the last key segment, so documented plaintext-password keys (sendemail.smtpPass, imap.pass) and
-# ad-hoc names (gitlab.oauth-token, x.api_key) are caught; command keys such as core.askpass are not.
-SECRET_KEY_RE = re.compile(r"extraheader$|smtppass$|(^|[.\-_])(pass(word|wd)?|pwd|token|secret|cookiefile"
-                           r"|api[-_]?key|private[-_]?key|access[-_]?key)$", re.I | re.S)
+# Matched on the end of the variable name, which git lowercases, so documented plaintext-password keys
+# (sendemail.smtpPass, imap.pass, gitcvs.dbPass) and ad-hoc names (gitlab.oauthToken, x.clientSecret) are caught.
+# Checked against `git help --config-for-completion`: no documented command key matches (core.askpass is excluded).
+SECRET_KEY_RE = re.compile(r"extraheader$|cookiefile$|(?<!ask)(pass(word|wd|phrase)?|pwd|token|secret)$"
+                           r"|(api|private|access|secret)[-_]?key$", re.I | re.S)
+# Sections whose variable name is user-chosen and whose value can be a command: never hidden whole.
+COMMAND_SECTION_RE = re.compile(r"(alias|pager)\.", re.I)
 # Each pattern masks only a run of credential characters, never shell syntax ($ ( ) { } ; | & ` < > quotes or
 # spaces), so masking cannot hide a command. URL userinfo stops at the first '/' (a valid URL percent-encodes it).
 CRED = r"[A-Za-z0-9._~%+=-]"
@@ -593,7 +596,7 @@ WITHHELD = "<withheld: may hold a secret that could not be masked; inspect it wi
 
 def redact(key, value):
     """Hide credentials before a config entry goes into a report, keep any command readable, escape the rest."""
-    if SECRET_KEY_RE.search(key):
+    if SECRET_KEY_RE.search(key) and not COMMAND_SECTION_RE.match(key):
         return f"<redacted, {len(value)} chars>"
     if PROXY_KEY_RE.search(key) and "@" in value:  # [scheme://][user[:password]@]host[:port]: no command inside
         scheme, _, rest = value.rpartition("://") if "://" in value else ("", "", value)

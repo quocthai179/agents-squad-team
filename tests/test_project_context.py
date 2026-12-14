@@ -316,15 +316,31 @@ class InjectContextTest(unittest.TestCase):
 
     def test_env_paths_must_be_absolute_and_state_outside_the_repo(self):
         in_repo_state = os.path.join(self.root, ".squad", "state")
-        res = run([INJECT, "--status", self.pack], self.root, env={"DEV_SQUAD_STATE_DIR": in_repo_state,
-                                                                    "HOME": os.path.join(self.tmp.name, "home")})
-        self.assertIn("never approved here", res.stdout)  # falls back to ~/.claude/dev-squad, not the repo's store
+        res = run([INJECT, "--status", self.pack], self.root, env={"DEV_SQUAD_STATE_DIR": in_repo_state})
+        self.assertIn("would be inside the repository", res.stdout)
+        res = run([INJECT, "--status", self.pack], self.root, env={"DEV_SQUAD_STATE_DIR": "", "HOME": self.root})
+        self.assertNotIn(self.root + "/.claude/dev-squad", res.stdout)  # $HOME is not trusted for the store
         rel = self.hook("SubagentStart", "dev-squad:developer", env={"DEV_SQUAD_PROJECT_DIR": "elsewhere"})
         self.assertIn("make check", rel)  # relative override ignored, the repo's approved pack is used
 
-    def test_group_writable_store_is_not_trusted(self):
+    def test_group_writable_store_is_not_trusted_and_approve_repairs_its_own_dir(self):
         os.chmod(os.path.join(self.state, "approved-packs.json"), 0o666)
-        self.assertIn("(never approved here)", self.hook("SessionStart"))
+        self.assertIn("approval store is not private", self.hook("SessionStart"))
+        os.chmod(os.path.join(self.state, "approved-packs.json"), 0o600)
+        os.chmod(self.state, 0o775)  # umask 002 directory from an older version
+        self.assertIn("approval store is not private", self.hook("SessionStart"))
+        self.approve()
+        self.assertIn("make check", self.hook("SubagentStart", "dev-squad:developer"))
+
+    def test_old_format_approval_asks_for_a_new_one(self):
+        write(os.path.join(self.state, "approved-packs.json"), json.dumps({os.path.realpath(self.pack): "ab" * 32}))
+        os.chmod(os.path.join(self.state, "approved-packs.json"), 0o600)
+        self.assertIn("approved with an older dev-squad version", self.hook("SessionStart"))
+
+    def test_lock_that_is_not_an_object_does_not_drop_the_context(self):
+        write(os.path.join(self.pack, "sources.lock.json"), "[]")
+        self.approve()
+        self.assertIn("make check", self.hook("SessionStart"))
 
     def test_other_agents_and_events_get_nothing(self):
         self.assertIsNone(self.hook("SubagentStart", "payments-expert"))
@@ -397,7 +413,7 @@ class InjectContextTest(unittest.TestCase):
     def test_corrupt_approval_store_means_not_approved_and_can_be_repaired(self):
         write(os.path.join(self.state, "approved-packs.json"), "{bad")
         ctx = self.hook("SessionStart")
-        self.assertIn("(never approved here)", ctx)
+        self.assertIn("(the approval store is unreadable or corrupt; approve again to rewrite it)", ctx)
         self.approve()
         self.assertIn("make check", self.hook("SubagentStart", "dev-squad:developer"))
 
@@ -501,9 +517,10 @@ class WiringTest(unittest.TestCase):
         self.assertIn("never loosens these", read(os.path.join(PLUGIN, "skills", "project-context", "SKILL.md")))
         review = read(os.path.join(PLUGIN, "commands", "review.md"))
         self.assertIn("`run-alongside`", review)
-        self.assertIn("git diff --quiet <base> -- ':(glob)**/.claude/agents/**'", review)
+        self.assertIn("':(glob,icase)**/.claude/agents/**'", review)
+        self.assertIn("':(glob,icase)**/.claude/agent-memory*/**'", review)
         self.assertIn("exactly one file in any `.claude/agents/` directory", review)
-        self.assertIn("has no `hooks` and no `mcpServers`", review)
+        self.assertIn("uses only the keys `name`, `description`, `tools`, `disallowedTools`, `model`, `color`, `maxTurns` and `effort`", review)
         self.assertIn("never removes, merges away or downgrades a finding", review)
         self.assertIn("a `replaces` row never removes one of them", review)
         self.assertIn("inject_context.py --approve .squad/project --digest <digest>", adopt)

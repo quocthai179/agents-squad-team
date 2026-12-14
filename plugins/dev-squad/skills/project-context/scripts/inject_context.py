@@ -196,7 +196,8 @@ def block(name, text):
 
 
 def overlay_names(record):
-    return sorted(n[len("overlays/"):-3] for n in record if n.startswith("overlays/") and n.endswith(".md"))
+    return sorted(n[len("overlays/"):-3] for n, h in record.items()
+                  if n.startswith("overlays/") and n.endswith(".md") and re.match(r"^[0-9a-f]{64}$", h))
 
 
 # ---- approval (trust on first use) ----
@@ -235,64 +236,79 @@ def record_digest(record):
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
+def home_dir():
+    """The user's home from the password database on POSIX, not $HOME, which a project's settings.json could set."""
+    try:
+        import pwd
+        return pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, AttributeError):
+        return os.path.expanduser("~")
+
+
 def state_file(root):
-    """$DEV_SQUAD_STATE_DIR only if it is an absolute path outside the repository (a project's settings.json can set
-    env vars); otherwise ~/.claude/dev-squad/."""
+    """approved-packs.json in $DEV_SQUAD_STATE_DIR if that is an absolute path, else in ~/.claude/dev-squad/.
+
+    Returns None when the store would be inside the repository: a project must never supply its own approvals."""
     env = os.environ.get("DEV_SQUAD_STATE_DIR")
-    if env and os.path.isabs(env) and not inside(root, env):
-        base = env
-    else:
-        base = os.path.join(os.path.expanduser("~"), ".claude", "dev-squad")
+    base = env if env and os.path.isabs(env) else os.path.join(home_dir(), ".claude", "dev-squad")
+    if inside(root, base):
+        return None
     return os.path.join(base, "approved-packs.json")
 
 
-def trusted_store(path):
-    """On POSIX the store and its directory must belong to this user and not be writable by group or others."""
-    if not hasattr(os, "getuid"):
-        return True
-    for p in (os.path.dirname(path), path):
-        st = os.stat(p)
-        if st.st_uid != os.getuid() or st.st_mode & 0o022:
-            return False
-    return True
+def private(st):
+    return not hasattr(os, "getuid") or (st.st_uid == os.getuid() and not st.st_mode & 0o022)
 
 
 def load_approvals(root):
-    """The approval store; a missing, unreadable, untrusted or corrupt store counts as empty (nothing approved)."""
+    """Return (approvals, problem). A missing store is empty; an unsafe, unreadable or corrupt one is empty with a
+    problem that is shown to the user, so approval never fails silently."""
     path = state_file(root)
+    if path is None:
+        return {}, "the approval store would be inside the repository; set DEV_SQUAD_STATE_DIR outside it"
     try:
         fh = open_regular(path)
         if fh is None:
-            return {}
+            return {}, None
         with fh:
-            if not trusted_store(path):
-                return {}
+            if not private(os.fstat(fh.fileno())) or not private(os.stat(os.path.dirname(path))):
+                return {}, f"the approval store is not private: chmod 700 {clean(os.path.dirname(path))}"
             data = json.loads(fh.read(MAX_LOCK_BYTES * 4).decode("utf-8") or "{}")
     except (OSError, ValueError):
-        return {}
+        return {}, "the approval store is unreadable or corrupt; approve again to rewrite it"
     if not isinstance(data, dict):
-        return {}
-    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)
-            and all(isinstance(n, str) and isinstance(h, str) for n, h in v.items())}
+        return {}, "the approval store is corrupt; approve again to rewrite it"
+    return {k: v for k, v in data.items() if isinstance(k, str) and (isinstance(v, str) or (
+        isinstance(v, dict) and all(isinstance(n, str) and isinstance(h, str) for n, h in v.items())))}, None
 
 
 def approval(pack, root):
     """Return (approved_record or None, reason)."""
-    recorded = load_approvals(root).get(os.path.realpath(pack))
+    approvals, problem = load_approvals(root)
+    if problem:
+        return None, problem
+    recorded = approvals.get(os.path.realpath(pack))
     if not recorded:
         return None, "never approved here"
+    if not isinstance(recorded, dict):
+        return None, "approved with an older dev-squad version; approve it again"
     if recorded != pack_record(pack):
         return None, "changed since it was approved"
     return recorded, "approved"
 
 
-def approve(pack, root):
-    approvals = load_approvals(root)
-    record = pack_record(pack)
-    approvals[os.path.realpath(pack)] = record
+def approve(pack, root, record):
+    """Store `record` (the one whose digest the user approved) and check that the hook will trust the store."""
     path = state_file(root)
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".approved-packs.", dir=os.path.dirname(path))
+    if path is None:
+        raise RuntimeError("the approval store would be inside the repository; set DEV_SQUAD_STATE_DIR outside it")
+    directory = os.path.dirname(path)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    if hasattr(os, "getuid") and os.stat(directory).st_uid == os.getuid():
+        os.chmod(directory, 0o700)  # an older or umask-002 directory would make the hook ignore the store
+    approvals, _ = load_approvals(root)
+    approvals[os.path.realpath(pack)] = record
+    fd, tmp = tempfile.mkstemp(prefix=".approved-packs.", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(approvals, fh, indent=2, sort_keys=True)
@@ -301,6 +317,9 @@ def approve(pack, root):
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
+    problem = load_approvals(root)[1]
+    if problem:
+        raise RuntimeError(problem)
     return record_digest(record)
 
 
@@ -332,7 +351,8 @@ def drift(pack, root, record):
         return []
     if len(raw) > MAX_LOCK_BYTES:
         return ["unchecked: sources.lock.json is too large"]
-    sources = json.loads(raw.decode("utf-8")).get("sources", {})
+    parsed = json.loads(raw.decode("utf-8"))
+    sources = parsed.get("sources", {}) if isinstance(parsed, dict) else None
     if not isinstance(sources, dict):
         return []
     out, seen, budget, invalid = [], set(), MAX_HASH_TOTAL, 0
@@ -477,16 +497,23 @@ def cli(argv):
         print(f"no PROJECT.md in {pack}", file=sys.stderr)
         return 2
     root = git_root(pack) or pack
-    current = record_digest(pack_record(pack))
+    record = pack_record(pack)
+    current = record_digest(record)
     if argv[0] == "--status":
-        record, why = approval(pack, root)
-        print(f"{why}: {pack}\ndigest: {current[:12]}  (files: {', '.join(pack_files(pack))})")
-        return 0 if record else 1
+        approved, why = approval(pack, root)
+        print(f"{why}: {pack}\ndigest: {current[:12]}  (files: {', '.join(pack_files(pack))})\n"
+              f"store: {state_file(root)}")
+        return 0 if approved else 1
     wanted = argv[3].lower()
     if len(wanted) < 12 or not current.startswith(wanted):
         print(f"digest mismatch: the pack is now {current[:12]}, not {wanted}; show it to the user again", file=sys.stderr)
         return 2
-    print(f"approved {pack} ({approve(pack, root)[:12]}) in {state_file(root)}")
+    try:
+        digest = approve(pack, root, record)
+    except (OSError, RuntimeError) as exc:
+        print(f"not approved: {exc}", file=sys.stderr)
+        return 2
+    print(f"approved {pack} ({digest[:12]}) in {state_file(root)}")
     return 0
 
 

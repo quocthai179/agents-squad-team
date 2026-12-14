@@ -12,11 +12,13 @@ DEV_SQUAD_PROJECT_DIR. Set DEV_SQUAD_PROJECT_CONTEXT=off to disable the hook.
 Trust on first use: a pack is loaded only if its exact content was approved on this machine. `/dev-squad:adopt`
 records the approval after the user has reviewed the pack:
 
-  python3 inject_context.py --approve .squad/project    # record the current content as approved
-  python3 inject_context.py --status .squad/project     # exit 0 approved, 1 not approved or changed
+  python3 inject_context.py --status .squad/project                 # digest + state; exit 1 if not approved
+  python3 inject_context.py --approve .squad/project --digest <hex>  # approve exactly the content --status showed
 
-Approvals live in $DEV_SQUAD_STATE_DIR/approved-packs.json (default ~/.claude/dev-squad/). A changed pack, a pack
-from a freshly cloned repo or from a branch under review is not loaded until someone approves it again.
+The approval records the sha256 of every pack file, and the hook injects a file only if its bytes still match.
+Approvals live in ~/.claude/dev-squad/approved-packs.json, or in $DEV_SQUAD_STATE_DIR if that is an absolute path
+outside the repository. A changed pack, a pack from a freshly cloned repo or from a branch under review is not loaded
+until the user approves it again. Never run --approve unless the user explicitly approved that content.
 
 In hook mode it reads the payload (JSON) on stdin and prints hookSpecificOutput.additionalContext on stdout. It never
 fails the session: on any error it prints nothing and exits 0.
@@ -84,7 +86,8 @@ diff. It was approved on this machine."""
 
 UNAPPROVED = """dev-squad: this project has a context pack at `{pack}/`, but its current content has not been approved on \
 this machine ({why}), so it was not loaded. Squad agents work without it. Before squad work, suggest that the user \
-review it with `/dev-squad:adopt approve`. If the checkout is a branch under review, do not approve its pack: review the \
+review it with `/dev-squad:adopt approve`. Never approve it yourself: only after the user has seen the content and \
+explicitly approved it in this conversation. If the checkout is a branch under review, do not approve its pack: review the \
 change to `{pack}/` instead."""
 
 
@@ -133,9 +136,9 @@ def find_pack(cwd):
     A pack found by walking must be a real directory inside the repo: `.squad` and `.squad/project` may not be
     symlinks, so a repo cannot point the hook at another location's pack."""
     root = git_root(cwd) or os.path.abspath(cwd)
-    env = os.environ.get("DEV_SQUAD_PROJECT_DIR")
-    if env:
-        env = os.path.abspath(os.path.expanduser(env))
+    env = os.path.expanduser(os.environ.get("DEV_SQUAD_PROJECT_DIR") or "")
+    if env and os.path.isabs(env):  # a relative value is ignored: it would resolve against whatever cwd is
+        env = os.path.normpath(env)
         return (env if os.path.isfile(os.path.join(env, "PROJECT.md")) else None), root, True
     cur = os.path.abspath(cwd)
     while True:
@@ -152,16 +155,36 @@ def find_pack(cwd):
         cur = parent
 
 
-def safe_read(pack, name, limit):
-    """Read a regular, non-symlinked file inside the pack, capped at `limit` characters."""
-    path = os.path.join(pack, name)
-    if os.path.islink(path) or not inside(pack, path):
+def pack_path(pack, name):
+    return os.path.join(pack, *name.split("/"))
+
+
+def verified_bytes(pack, name, record, limit=MAX_PACK_FILE):
+    """The bytes of pack file `name`, only if they are exactly what the user approved (sha256 in `record`).
+
+    The approval is bound to the bytes that get injected, so no path trick (symlinked directories, case-insensitive
+    names, files added later) can bring in text that was not approved."""
+    expected = record.get(name) if record else None
+    if not expected or len(expected) != 64:
+        return None
+    path = pack_path(pack, name)
+    if os.path.islink(path) or os.path.realpath(path) != pack_path(os.path.realpath(pack), name):
         return None
     fh = open_regular(path)
     if fh is None:
         return None
     with fh:
-        data = fh.read(limit * 4 + 4)
+        data = fh.read(MAX_PACK_FILE + 1)
+    if hashlib.sha256(data).hexdigest() != expected:
+        return None
+    return data[:limit + 1] if limit < len(data) else data
+
+
+def safe_read(pack, name, limit, record):
+    """Approved file content as text, with pack tags neutralised and capped at `limit` characters."""
+    data = verified_bytes(pack, name, record, limit * 4 + 4)
+    if data is None:
+        return None
     text = re.sub(r"(?i)<(\s*/?\s*)(" + TAG + ")", r"&lt;\1\2", data.decode("utf-8", "replace")).strip()
     if len(text) > limit:
         text = text[:limit].rstrip() + f"\n\n[truncated: read {name} in the pack for the rest]"
@@ -172,66 +195,103 @@ def block(name, text):
     return f'<{TAG} file="{name}">\n{text}\n</{TAG}>'
 
 
-def overlays(pack):
-    d = os.path.join(pack, "overlays")
-    if os.path.islink(d) or not os.path.isdir(d):
-        return []
-    return sorted(f[:-3] for f in os.listdir(d) if f.endswith(".md") and AGENT_NAME.match(f[:-3]))
+def overlay_names(record):
+    return sorted(n[len("overlays/"):-3] for n in record if n.startswith("overlays/") and n.endswith(".md"))
 
 
 # ---- approval (trust on first use) ----
 
-def pack_digest(pack):
-    """sha256 over the pack's files: PROJECT.md, agents.md, sources.lock.json and overlays/*.md."""
-    names = ["PROJECT.md", "agents.md", "sources.lock.json"] + [f"overlays/{o}.md" for o in overlays(pack)]
-    h = hashlib.sha256()
-    for name in names:
-        path = os.path.join(pack, name)
-        if os.path.islink(path):
-            h.update(f"{name}\0symlink\n".encode())
-            continue
-        fh = open_regular(path)
-        if fh is None:
-            continue
-        with fh:
-            data = fh.read(MAX_PACK_FILE + 1)
-        h.update(f"{name}\0".encode() + hashlib.sha256(data).hexdigest().encode() + b"\n")
-    return h.hexdigest()
+def pack_files(pack):
+    """The exact pack files the hook may read. `overlays/` must be a real directory: anything else is recorded as a
+    marker, so swapping it for a symlink later changes the record."""
+    names = [n for n in ("PROJECT.md", "agents.md", "sources.lock.json") if os.path.lexists(os.path.join(pack, n))]
+    d = os.path.join(pack, "overlays")
+    if os.path.lexists(d):
+        if os.path.islink(d) or not os.path.isdir(d):
+            names.append("overlays")
+        else:
+            names += ["overlays/" + f for f in sorted(os.listdir(d)) if f.endswith(".md") and AGENT_NAME.match(f[:-3])]
+    return names
 
 
-def state_file():
-    base = os.environ.get("DEV_SQUAD_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "dev-squad")
+def file_hash(pack, name):
+    path = pack_path(pack, name)
+    if os.path.islink(path):
+        return "symlink"
+    if os.path.realpath(path) != pack_path(os.path.realpath(pack), name):
+        return "outside"
+    fh = open_regular(path)
+    if fh is None:
+        return "not-a-file"
+    with fh:
+        return hashlib.sha256(fh.read(MAX_PACK_FILE + 1)).hexdigest()
+
+
+def pack_record(pack):
+    return {name: file_hash(pack, name) for name in pack_files(pack)}
+
+
+def record_digest(record):
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
+def state_file(root):
+    """$DEV_SQUAD_STATE_DIR only if it is an absolute path outside the repository (a project's settings.json can set
+    env vars); otherwise ~/.claude/dev-squad/."""
+    env = os.environ.get("DEV_SQUAD_STATE_DIR")
+    if env and os.path.isabs(env) and not inside(root, env):
+        base = env
+    else:
+        base = os.path.join(os.path.expanduser("~"), ".claude", "dev-squad")
     return os.path.join(base, "approved-packs.json")
 
 
-def load_approvals():
-    """The approval store; a missing, unreadable or corrupt store counts as empty (nothing approved)."""
+def trusted_store(path):
+    """On POSIX the store and its directory must belong to this user and not be writable by group or others."""
+    if not hasattr(os, "getuid"):
+        return True
+    for p in (os.path.dirname(path), path):
+        st = os.stat(p)
+        if st.st_uid != os.getuid() or st.st_mode & 0o022:
+            return False
+    return True
+
+
+def load_approvals(root):
+    """The approval store; a missing, unreadable, untrusted or corrupt store counts as empty (nothing approved)."""
+    path = state_file(root)
     try:
-        fh = open_regular(state_file())
+        fh = open_regular(path)
         if fh is None:
             return {}
         with fh:
+            if not trusted_store(path):
+                return {}
             data = json.loads(fh.read(MAX_LOCK_BYTES * 4).decode("utf-8") or "{}")
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, dict)
+            and all(isinstance(n, str) and isinstance(h, str) for n, h in v.items())}
 
 
-def approval(pack):
-    """Return (approved, reason)."""
-    recorded = load_approvals().get(os.path.realpath(pack))
+def approval(pack, root):
+    """Return (approved_record or None, reason)."""
+    recorded = load_approvals(root).get(os.path.realpath(pack))
     if not recorded:
-        return False, "never approved here"
-    if recorded != pack_digest(pack):
-        return False, "changed since it was approved"
-    return True, "approved"
+        return None, "never approved here"
+    if recorded != pack_record(pack):
+        return None, "changed since it was approved"
+    return recorded, "approved"
 
 
-def approve(pack):
-    approvals = load_approvals()
-    approvals[os.path.realpath(pack)] = pack_digest(pack)
-    path = state_file()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def approve(pack, root):
+    approvals = load_approvals(root)
+    record = pack_record(pack)
+    approvals[os.path.realpath(pack)] = record
+    path = state_file(root)
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".approved-packs.", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -241,7 +301,7 @@ def approve(pack):
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
-    return approvals[os.path.realpath(pack)]
+    return record_digest(record)
 
 
 # ---- drift ----
@@ -261,20 +321,15 @@ def valid_key(key):
     return posixpath.normpath(key) == key and ".." not in key.split("/") and not re.match(r"^[A-Za-z]:", key)
 
 
-def drift(pack, root):
+def drift(pack, root, record):
     """Compare sources.lock.json with the files on disk. Returns a list of 'changed|missing|unchecked: path'.
 
     Only strictly valid keys are checked, each file once, within size budgets. New sources and `names:` entries
     (package.json/Makefile/justfile script names) are left to `scan_harness.py --check`."""
     root = pack_root(pack, root)
-    lock_path = os.path.join(pack, "sources.lock.json")
-    if os.path.islink(lock_path):
+    raw = verified_bytes(pack, "sources.lock.json", record, MAX_LOCK_BYTES)
+    if raw is None:
         return []
-    fh = open_regular(lock_path)
-    if fh is None:
-        return []
-    with fh:
-        raw = fh.read(MAX_LOCK_BYTES + 1)
     if len(raw) > MAX_LOCK_BYTES:
         return ["unchecked: sources.lock.json is too large"]
     sources = json.loads(raw.decode("utf-8")).get("sources", {})
@@ -341,20 +396,20 @@ def session_context(pack, root, from_env):
                 "Suggest `/dev-squad:adopt` to the user before squad work, so the squad follows the project's rules "
                 "and works alongside its agents.")
     shown = display(pack, root)
-    ok, why = approval(pack)
-    if not ok:
+    record, why = approval(pack, root)
+    if not record:
         return UNAPPROVED.format(pack=shown, why=why)
     parts = [PREAMBLE.format(pack=shown, who="the main session"), main_note(pack, root, shown)]
-    project = safe_read(pack, "PROJECT.md", LIMITS["PROJECT.md"])
+    project = safe_read(pack, "PROJECT.md", LIMITS["PROJECT.md"], record)
     if project:
         parts.append(block("PROJECT.md", project))
-    agents = safe_read(pack, "agents.md", LIMITS["agents.md"])
+    agents = safe_read(pack, "agents.md", LIMITS["agents.md"], record)
     if agents:
         parts.append(block("agents.md", agents))
-    ov = overlays(pack)
+    ov = overlay_names(record)
     if ov:
         parts.append("Overlays (given to these squad agents when they start): " + ", ".join(ov))
-    stale = drift(pack, root)
+    stale = drift(pack, root, record)
     if stale:
         parts.append("WARNING: the pack is older than its sources (" + "; ".join(stale[:10]) +
                      (" …" if len(stale) > 10 else "") + "). Tell the user and suggest `/dev-squad:adopt refresh`.")
@@ -370,17 +425,18 @@ def subagent_context(pack, root, from_env, agent_type):
     shown = display(pack, root)
     if name in REVIEWERS and inside(root, pack):  # anything in the working tree may be the branch under review
         return REVIEWER_POINTER.format(pack=shown, name=name)
-    if not approval(pack)[0]:
+    record = approval(pack, root)[0]
+    if not record:
         return None
     parts = [PREAMBLE.format(pack=shown, who=f"the `{name}` agent")]
-    project = safe_read(pack, "PROJECT.md", LIMITS["PROJECT.md"])
+    project = safe_read(pack, "PROJECT.md", LIMITS["PROJECT.md"], record)
     if project:
         parts.append(block("PROJECT.md", project))
-    overlay = safe_read(pack, os.path.join("overlays", name + ".md"), LIMITS["overlay"])
+    overlay = safe_read(pack, f"overlays/{name}.md", LIMITS["overlay"], record)
     if overlay:
         parts.append(block(f"overlays/{name}.md", overlay))
     if name == "orchestrator":
-        agents = safe_read(pack, "agents.md", LIMITS["agents.md"])
+        agents = safe_read(pack, "agents.md", LIMITS["agents.md"], record)
         if agents:
             parts.append(main_note(pack, root, shown))
             parts.append(block("agents.md", agents))
@@ -410,19 +466,28 @@ def build(payload):
 
 
 def cli(argv):
-    if len(argv) != 2 or argv[0] not in ("--approve", "--status"):
+    """--status PACK | --approve PACK --digest HEX. Approving needs the digest that --status showed, so it can only
+    approve the exact content the user reviewed."""
+    if not ((len(argv) == 2 and argv[0] == "--status") or
+            (len(argv) == 4 and argv[0] == "--approve" and argv[2] == "--digest")):
         print(__doc__)
         return 2
     pack = os.path.abspath(argv[1])
     if not os.path.isfile(os.path.join(pack, "PROJECT.md")):
         print(f"no PROJECT.md in {pack}", file=sys.stderr)
         return 2
-    if argv[0] == "--approve":
-        print(f"approved {pack} ({approve(pack)[:12]}) in {state_file()}")
-        return 0
-    ok, why = approval(pack)
-    print(f"{why}: {pack}")
-    return 0 if ok else 1
+    root = git_root(pack) or pack
+    current = record_digest(pack_record(pack))
+    if argv[0] == "--status":
+        record, why = approval(pack, root)
+        print(f"{why}: {pack}\ndigest: {current[:12]}  (files: {', '.join(pack_files(pack))})")
+        return 0 if record else 1
+    wanted = argv[3].lower()
+    if len(wanted) < 12 or not current.startswith(wanted):
+        print(f"digest mismatch: the pack is now {current[:12]}, not {wanted}; show it to the user again", file=sys.stderr)
+        return 2
+    print(f"approved {pack} ({approve(pack, root)[:12]}) in {state_file(root)}")
+    return 0
 
 
 def main():

@@ -421,7 +421,7 @@ def main(argv=None):
         drift = check(inv, args.check)
         for key in ("changed", "missing", "new"):
             for p in drift[key]:
-                print(f"{key}: {p}")
+                print(f"{key}: {oneline(p)}")
         if any(drift.values()):
             print("DRIFT: re-run /dev-squad:adopt refresh")
             return 1
@@ -434,14 +434,14 @@ def main(argv=None):
     print(f"{len(inv['sources'])} sources: " + ", ".join(f"{k}={v}" for k, v in sorted(kinds.items())))
     for s in inv["sources"]:
         if s["kind"] == "claude-agent":
-            print(f"  agent {agent_name(s)}: {s['path']}")
+            print(f"  agent {oneline(agent_name(s))}: {oneline(s['path'])}")
     hints = [h for s in inv["sources"] for h in s.get("conflict_hints", [])]
     for h in hints:
-        print(f"  conflict hint ({h['tag']}): {h['where']}")
+        print(f"  conflict hint ({h['tag']}): {oneline(h['where'])}")
     if inv["personal"]:
-        print("  personal (not imported): " + ", ".join(inv["personal"]))
+        print("  personal (not imported): " + ", ".join(oneline(p) for p in inv["personal"]))
     for d in inv["depth_limited"]:
-        print(f"  depth limit ({MAX_DEPTH}) reached, not scanned below: {d}")
+        print(f"  depth limit ({MAX_DEPTH}) reached, not scanned below: {oneline(d)}")
     return 0
 
 

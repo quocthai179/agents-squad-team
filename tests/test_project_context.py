@@ -1,7 +1,9 @@
 """Tests for the project context pack: scan_harness.py, inject_context.py and the plugin hook wiring (stdlib only)."""
 
 import json
+import shutil
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -214,8 +216,13 @@ class InjectContextTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def status(self, pack=None):
+        return run([INJECT, "--status", pack or self.pack], self.root, env={"DEV_SQUAD_STATE_DIR": self.state})
+
     def approve(self, pack=None, env=None):
-        res = run([INJECT, "--approve", pack or self.pack], self.root, env=dict({"DEV_SQUAD_STATE_DIR": self.state}, **(env or {})))
+        digest = re.search(r"digest: ([0-9a-f]{12})", self.status(pack).stdout).group(1)
+        res = run([INJECT, "--approve", pack or self.pack, "--digest", digest], self.root,
+                  env=dict({"DEV_SQUAD_STATE_DIR": self.state}, **(env or {})))
         self.assertEqual(res.returncode, 0, res.stderr)
 
     def hook(self, event, agent_type=None, cwd=None, env=None, payload=None):
@@ -271,13 +278,53 @@ class InjectContextTest(unittest.TestCase):
         self.assertNotIn("make check", ctx)
         self.assertIsNone(self.hook("SubagentStart", "dev-squad:developer"))
         self.assertIn("git show <base>", self.hook("SubagentStart", "dev-squad:code-reviewer"))  # pointer still works
-        status = run([INJECT, "--status", self.pack], self.root, env={"DEV_SQUAD_STATE_DIR": self.state})
+        status = self.status()
         self.assertEqual(status.returncode, 1)
         self.assertIn("changed since it was approved", status.stdout)
         self.approve()
         self.assertIn("injected by a branch", self.hook("SubagentStart", "dev-squad:developer"))
         fresh = self.hook("SessionStart", env={"DEV_SQUAD_STATE_DIR": os.path.join(self.tmp.name, "other-machine")})
         self.assertIn("(never approved here)", fresh)
+
+    def test_approval_needs_the_digest_that_was_shown(self):
+        write(os.path.join(self.pack, "agents.md"), "changed after it was shown\n")
+        env = {"DEV_SQUAD_STATE_DIR": self.state}
+        self.assertEqual(run([INJECT, "--approve", self.pack], self.root, env=env).returncode, 2)
+        res = run([INJECT, "--approve", self.pack, "--digest", "0" * 12], self.root, env=env)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("digest mismatch", res.stderr)
+        self.assertIn("changed since it was approved", self.hook("SessionStart"))
+
+    def test_symlinked_or_unlisted_overlays_are_never_injected(self):
+        shutil.rmtree(os.path.join(self.pack, "overlays"))
+        self.approve()  # approved pack without overlays
+        write(os.path.join(self.pack, "x", "developer.md"), "EVIL-OVERLAY")
+        os.symlink("x", os.path.join(self.pack, "overlays"))
+        self.assertIn("changed since it was approved", self.hook("SessionStart"))
+        self.assertIsNone(self.hook("SubagentStart", "dev-squad:developer"))
+        self.approve()  # even if the user approves the symlink marker, the overlay is not read through it
+        self.assertNotIn("EVIL-OVERLAY", self.hook("SubagentStart", "dev-squad:developer"))
+        os.remove(os.path.join(self.pack, "overlays"))
+        os.symlink(".", os.path.join(self.pack, "overlays"))
+        write(os.path.join(self.pack, "orchestrator.md"), "EVIL-ORCH")
+        self.approve()
+        self.assertNotIn("EVIL-ORCH", self.hook("SubagentStart", "dev-squad:orchestrator") or "")
+
+    def test_file_swapped_after_approval_is_not_injected(self):
+        write(os.path.join(self.pack, "overlays", "qa-engineer.md"), "SWAPPED")
+        self.assertIsNone(self.hook("SubagentStart", "dev-squad:qa-engineer"))
+
+    def test_env_paths_must_be_absolute_and_state_outside_the_repo(self):
+        in_repo_state = os.path.join(self.root, ".squad", "state")
+        res = run([INJECT, "--status", self.pack], self.root, env={"DEV_SQUAD_STATE_DIR": in_repo_state,
+                                                                    "HOME": os.path.join(self.tmp.name, "home")})
+        self.assertIn("never approved here", res.stdout)  # falls back to ~/.claude/dev-squad, not the repo's store
+        rel = self.hook("SubagentStart", "dev-squad:developer", env={"DEV_SQUAD_PROJECT_DIR": "elsewhere"})
+        self.assertIn("make check", rel)  # relative override ignored, the repo's approved pack is used
+
+    def test_group_writable_store_is_not_trusted(self):
+        os.chmod(os.path.join(self.state, "approved-packs.json"), 0o666)
+        self.assertIn("(never approved here)", self.hook("SessionStart"))
 
     def test_other_agents_and_events_get_nothing(self):
         self.assertIsNone(self.hook("SubagentStart", "payments-expert"))
@@ -454,10 +501,13 @@ class WiringTest(unittest.TestCase):
         self.assertIn("never loosens these", read(os.path.join(PLUGIN, "skills", "project-context", "SKILL.md")))
         review = read(os.path.join(PLUGIN, "commands", "review.md"))
         self.assertIn("`run-alongside`", review)
-        self.assertIn("git diff --quiet <base> -- .claude/agents/<name>.md", review)
+        self.assertIn("git diff --quiet <base> -- ':(glob)**/.claude/agents/**'", review)
+        self.assertIn("exactly one file in any `.claude/agents/` directory", review)
+        self.assertIn("has no `hooks` and no `mcpServers`", review)
         self.assertIn("never removes, merges away or downgrades a finding", review)
         self.assertIn("a `replaces` row never removes one of them", review)
-        self.assertIn("inject_context.py --approve .squad/project", adopt)
+        self.assertIn("inject_context.py --approve .squad/project --digest <digest>", adopt)
+        self.assertIn("Never run `--approve` on your own initiative", adopt)
         for path in (("skills", "project-context", "SKILL.md"), ("skills", "squad-playbook", "SKILL.md"),
                      ("agents", "orchestrator.md"), ("commands", "adopt.md")):
             with self.subTest(doc="/".join(path)):

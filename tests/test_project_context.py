@@ -548,6 +548,7 @@ class WiringTest(unittest.TestCase):
         self.assertIn("':(top,glob,icase)**/.claude/agents/**'", review)
         self.assertIn("':(top,glob,icase)**/.claude/agent-memory*/**'", review)
         self.assertIn("contains only `Read`, `Grep`, `Glob`", review)
+        self.assertIn("A missing or empty `tools:` key also means skip", review)
         self.assertIn("exactly one file in any `.claude/agents/` directory", review)
         self.assertIn("uses only the keys `name`, `description`, `tools`, `disallowedTools`, `model`, `color`, `maxTurns` and `effort`", review)
         self.assertIn("never removes, merges away or downgrades a finding", review)

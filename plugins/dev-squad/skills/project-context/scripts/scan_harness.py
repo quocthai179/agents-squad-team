@@ -33,7 +33,7 @@ import sys
 SKIP_DIRS = {"node_modules", ".git", ".hg", ".svn", ".squad", "dist", "build", "out", "target", "vendor", ".venv",
              "venv", "__pycache__", ".next", ".nuxt", ".turbo", ".gradle", ".idea", "coverage", ".tox", ".mypy_cache",
              ".pytest_cache", "site-packages", "bower_components", ".terraform"}
-MAX_DEPTH = 6
+MAX_DEPTH = 12
 MAX_HEADINGS = 25
 MAX_BYTES_READ = 512 * 1024
 
@@ -78,6 +78,8 @@ SOURCES = [
     ("ci", "bitbucket-pipelines.yml"),
     ("commands", "package.json"),
     ("commands", "Makefile"),
+    ("commands", "makefile"),
+    ("commands", "GNUmakefile"),
     ("commands", "justfile"),
     ("commands", "Justfile"),
 ]
@@ -101,8 +103,10 @@ def rel(path, root):
     return os.path.relpath(path, root).replace(os.sep, "/")
 
 
-def walk(root):
-    """Yield repo-relative paths of regular files, skipping vendored/build dirs and symlinks."""
+def walk(root, truncated=None):
+    """Yield repo-relative paths of regular files, skipping vendored/build dirs and symlinks.
+
+    Directories cut off by MAX_DEPTH are appended to `truncated`, so the scan never drops files silently."""
     root_depth = root.rstrip(os.sep).count(os.sep)
     for dirpath, dirnames, filenames in os.walk(root):
         depth = dirpath.count(os.sep) - root_depth
@@ -115,6 +119,8 @@ def walk(root):
                                                ".gitlab", ".circleci"}:
                 continue
             keep.append(d)
+        if depth >= MAX_DEPTH and keep and truncated is not None:
+            truncated.append(rel(dirpath, root))
         dirnames[:] = keep if depth < MAX_DEPTH else []
         for f in filenames:
             p = os.path.join(dirpath, f)
@@ -142,7 +148,7 @@ def classify(path):
 def read_text(root, path):
     with open(os.path.join(root, path), "rb") as fh:
         data = fh.read(MAX_BYTES_READ)
-    return data.decode("utf-8", "replace")
+    return data.decode("utf-8-sig", "replace")
 
 
 def sha256(root, path):
@@ -226,18 +232,22 @@ def project_commands(root, path):
         except (ValueError, AttributeError):
             return []
         return sorted(scripts)[:60] if isinstance(scripts, dict) else []
+    # best effort: Makefile `target:` and justfile `recipe param...:`; skips variables (`:=`), URLs and patterns
+    justfile = os.path.basename(path).lower() == "justfile"
+    rx = re.compile(r"^([A-Za-z0-9_][A-Za-z0-9_-]*)(?:\s+[^:#]*)?:(?![=/])" if justfile
+                    else r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(?![=/:])")
     names = []
     for line in text.splitlines():
-        m = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)\s*:(?!=)", line)
-        if m and m.group(1) not in names and not m.group(1).startswith("."):
+        m = rx.match(line)
+        if m and m.group(1) not in names:
             names.append(m.group(1))
     return names[:60]
 
 
 def scan(root):
     root = os.path.abspath(root)
-    sources, personal = [], []
-    for path in sorted(walk(root)):
+    sources, personal, truncated = [], [], []
+    for path in sorted(walk(root, truncated)):
         if any(match(path, p) for p in PERSONAL):
             personal.append(path)
             continue
@@ -264,7 +274,8 @@ def scan(root):
             if hints:
                 entry["conflict_hints"] = hints
         sources.append(entry)
-    return {"root": root, "scanned_at": datetime.date.today().isoformat(), "sources": sources, "personal": personal}
+    return {"root": root, "scanned_at": datetime.date.today().isoformat(), "sources": sources, "personal": personal,
+            "depth_limited": sorted(set(truncated))}
 
 
 def agent_name(entry):
@@ -340,9 +351,18 @@ def draft_agents(inv):
     return "\n".join(lines) + "\n"
 
 
+def fingerprint(entry):
+    """What drift means for a source: its bytes, or for package.json/Makefile/justfile only its script names.
+
+    `names:` entries are checked by --check only; the hook skips them, so a dependency bump never raises a warning."""
+    if entry["kind"] == "commands":
+        return "names:" + hashlib.sha256(json.dumps(entry.get("names", [])).encode()).hexdigest()
+    return entry["sha256"]
+
+
 def lock(inv):
     return {"version": 1, "generated": inv["scanned_at"],
-            "sources": {s["path"]: s["sha256"] for s in inv["sources"] if s["kind"] != "ci"}}
+            "sources": {s["path"]: fingerprint(s) for s in inv["sources"] if s["kind"] != "ci"}}
 
 
 def check(inv, lock_path):
@@ -367,9 +387,20 @@ def main(argv=None):
     ap.add_argument("--root", default=".", help="repository root (default: .)")
     ap.add_argument("--json", help="write the inventory to this path")
     ap.add_argument("--draft", metavar="DIR", help="write PROJECT.draft.md and agents.draft.md into DIR")
-    ap.add_argument("--lock-out", metavar="FILE", help="write sources.lock.json (only after the user approved the pack)")
-    ap.add_argument("--check", metavar="FILE", help="compare the sources with a lock file; exit 1 on drift")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--lock-out", metavar="FILE",
+                      help="write sources.lock.json right after writing the approved pack; FILE must be "
+                           "<root>/.squad/project/sources.lock.json so the hook resolves paths from the same root")
+    mode.add_argument("--check", metavar="FILE", help="compare the sources with a lock file; exit 1 on drift")
     args = ap.parse_args(argv)
+
+    for lock_file in (args.lock_out, args.check):
+        if lock_file:
+            pack_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(lock_file))))
+            if os.path.normcase(os.path.realpath(pack_root)) != os.path.normcase(os.path.realpath(args.root)):
+                print(f"error: {lock_file} is not under {os.path.join(args.root, '.squad', 'project')}: run from the "
+                      "directory that holds .squad/project/ (normally the repo root), or pass --root", file=sys.stderr)
+                return 2
 
     inv = scan(args.root)
     if args.json:
@@ -406,6 +437,8 @@ def main(argv=None):
         print(f"  conflict hint ({h['tag']}): {h['where']}")
     if inv["personal"]:
         print("  personal (not imported): " + ", ".join(inv["personal"]))
+    for d in inv["depth_limited"]:
+        print(f"  depth limit ({MAX_DEPTH}) reached, not scanned below: {d}")
     return 0
 
 

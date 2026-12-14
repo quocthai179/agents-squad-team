@@ -2,7 +2,7 @@
 
 ![Agents Squad Team — 16 specialized agents and 14 workflow commands for Claude Code](assets/marketing/hero-banner.png)
 
-A **Claude Code** plugin that gives you a development squad of **18 specialized agents** (one coordinating lead and 17 specialists) and **18 workflow commands** covering the software development lifecycle: requirements → design → task planning → implementation → testing → review → security → performance → database migrations → release → incident response → dependency upgrades. It also includes an agent that audits the squad itself.
+A **Claude Code** plugin that gives you a development squad of **18 specialized agents** (one coordinating lead and 17 specialists) and **19 workflow commands** covering the software development lifecycle: requirements → design → task planning → implementation → testing → review → security → performance → database migrations → release → incident response → dependency upgrades. It also includes an agent that audits the squad itself, and a way to make the squad **learn each project's own rules and agents** without changing the plugin.
 
 ## Meet the squad
 
@@ -55,6 +55,7 @@ Every agent:
 | `/dev-squad:brief [audience]` | Produces a fixed-format summary of no more than 250 words for a manager who understands programming but does not read the code: summary, problem, work completed, evidence-backed results, risks, decisions needed, and next steps |
 | `/dev-squad:ui <UI request>` | `ui-init` if there is no DESIGN.md → (BA) → **UI engineer** builds and verifies in a browser → **Design reviewer** ∥ Code reviewer → QA adds visual/a11y tests |
 | `/dev-squad:ui-init [app]` | Scans the frontend repo and generates `.squad/ui/DESIGN.md`: stack, tokens, fonts, dark mode, existing components, routes, patterns, do/don't |
+| `/dev-squad:adopt [refresh\|check]` | Learns the project's own harness (CLAUDE.md, AGENTS.md, Cursor/Copilot rules, its own `.claude/agents`, commands, skills, hooks) into `.squad/project/`; you resolve conflicts and approve; a hook then hands it to every squad agent. **No plugin changes** |
 | `/dev-squad:ui-setup [focus]` | Checks what the machine and repo already have (Playwright, Chromium, axe-core, Storybook, MCP servers) and suggests what is missing; **never installs anything** |
 | `/dev-squad:sprint-plan <goal>` | BA → (Architect) → PM; creates the board at `.squad/TASKS.md` |
 | `/dev-squad:standup [time range]` | PM summarizes the Git log and task board |
@@ -140,6 +141,24 @@ In addition:
 python3 plugins/dev-squad/skills/ui-context/scripts/scan_ui.py --md .squad/ui/DESIGN.md
 node plugins/dev-squad/skills/visual-verify/scripts/ui_check.mjs --base-url http://127.0.0.1:3000 --routes /,/settings --themes light,dark
 ```
+
+## Working alongside each project's own harness: `/dev-squad:adopt`
+
+Many projects already have their own `CLAUDE.md`, `AGENTS.md`, Cursor/Copilot rules, and sometimes their own agent team in `.claude/agents/`. Copying that into the squad's agent files would fork the plugin and conflict with every update. Instead, the knowledge lives **in the project** as data, and the plugin only has one generic hook:
+
+```text
+<project>/.squad/project/
+├── PROJECT.md          # commands, rules, conventions, review/release, glossary, conflicts (each rule with Source: file:line)
+├── agents.md           # project agents ↔ squad: consult-before | run-alongside | replaces | ignore
+├── overlays/<agent>.md # extra rules for one squad agent, e.g. overlays/code-reviewer.md = the team's review checklist
+└── sources.lock.json   # hashes of the sources, so stale packs are detected
+```
+
+1. `/dev-squad:adopt` runs `scan_harness.py` (read-only): instruction files at any depth, the project's agents/commands/skills/rules, hook events and MCP server names (never their commands, rules or secrets), PR templates, CODEOWNERS, CI, and `package.json`/`Makefile`/`justfile` targets. It flags **conflict hints** such as "push straight to main" or `--no-verify`.
+2. The main session drafts the pack, asks you about each conflict, and writes it only after you approve. `adopt refresh` re-learns only the sources that changed; `adopt check` reports drift.
+3. The plugin hook (`hooks/hooks.json`) hands the pack out automatically: at **SessionStart** to the main session (with a drift warning), and at **SubagentStart** to each `dev-squad:*` agent (`PROJECT.md` + its own overlay). None of the 18 agent files reads it explicitly, so updating the plugin never conflicts with a project's pack.
+4. **Precedence:** the squad's safety rules (review gate, never push, untrusted data, severities) → the task brief → the project pack → the squad's defaults. A pack can tighten the squad's rules, never loosen them.
+5. **Storage:** commit `.squad/project/` to share it with the team; for someone else's repo, add `.squad/` to `.git/info/exclude` (local only); or point `DEV_SQUAD_PROJECT_DIR` to a pack outside the repo. `DEV_SQUAD_PROJECT_CONTEXT=off` turns the hook off.
 
 ## Hotfix mode: `/dev-squad:hotfix` and the `surgical-change` skill
 
@@ -267,6 +286,7 @@ Agents exchange files so the next agent has the context it needs:
 ├── TASKS.md                         # project-manager: source of truth for tasks
 ├── perf/<scenario>/                 # performance-engineer: reusable load simulation tools
 ├── tmp/                             # developer: temporary scripts and logs (automatically gitignored)
+├── project/                         # /adopt: the project's own rules and agent map, handed to every agent by the hook
 ├── LESSONS.md                       # shared lessons: every agent reads; write-enabled agents contribute
 ├── ui/DESIGN.md                     # UI contract (commit it); ui/shots/ and ui/inventory.json are not committed
 ├── hotfix/<slug>/                   # /hotfix: fix-plan.md/.json, hunks.md, deferred.md, guard.md, REVIEW-PACKET.md
@@ -309,7 +329,7 @@ You can commit `.squad/` to share planning history with your team, or add it to 
 - **Models:** each agent declares `model` in its frontmatter. `architect`, `security-auditor`, `performance-engineer`, `database-engineer`, and `sre-incident-responder` use `opus`; `orchestrator` uses `inherit`; the others use `sonnet`. Choose `opus`, `sonnet`, `haiku`, or `inherit` to match your budget.
 - **Tool permissions:** edit the `tools` field. `code-reviewer` and `security-auditor` deliberately lack `Write`/`Edit` access to enforce read-only behavior.
 - **Add an agent:** create `plugins/dev-squad/agents/<name>.md` using an existing agent as a template, then add it to the roster in `orchestrator.md` and `skills/squad-playbook/SKILL.md`.
-- **Override an agent for one project:** copy its file to the project's `.claude/agents/` directory and customize it. Project-level agents take precedence over plugin agents.
+- **Adjust an agent for one project:** prefer `.squad/project/overlays/<agent>.md` (see `/dev-squad:adopt`): the agent keeps receiving plugin updates. Copying its file to the project's `.claude/agents/` also works, but forks the agent.
 
 ## Repository layout
 
@@ -317,15 +337,17 @@ You can commit `.squad/` to share planning history with your team, or add it to 
 agents-squad-team/
 ├── .claude-plugin/marketplace.json     # marketplace definition
 ├── .github/workflows/validate.yml      # CI: plugin validation + unit tests
-├── tests/                             # unit tests: load simulation, transcript miner, scan_ui, ui_check, diff guard, prompt lint
+├── tests/                             # unit tests: load simulation, transcript miner, scan_ui, ui_check, diff guard, project context, prompt lint
 └── plugins/dev-squad/
     ├── .claude-plugin/plugin.json      # plugin manifest
     ├── agents/                         # 18 agents
-    ├── commands/                       # 18 workflow commands
+    ├── commands/                       # 19 workflow commands
+    ├── hooks/hooks.json                # SessionStart/SubagentStart: hand out the project context pack
     ├── evals/                          # behaviour evals for `claude plugin eval` (UI routing, design review, hotfix scope)
     └── skills/
         ├── squad-playbook/SKILL.md     # orchestration playbook
         ├── squad-audit/                # audit skill + scripts/mine_transcripts.py
+        ├── project-context/            # /adopt skill + scripts/scan_harness.py, inject_context.py
         ├── ui-context/                 # DESIGN.md skill + scripts/scan_ui.py
         ├── surgical-change/            # hotfix rules + scripts/diff_guard.py
         ├── visual-verify/              # browser verification skill + scripts/ui_check.mjs + references/ (CI, integrations)

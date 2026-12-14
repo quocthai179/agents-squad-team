@@ -1,0 +1,28 @@
+{
+  "description": "dev-squad project context: hands the project's .squad/project/ pack to the main session and to every dev-squad agent (read-only; set DEV_SQUAD_PROJECT_CONTEXT=off to disable)",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/project-context/scripts/inject_context.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "dev-squad:.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/project-context/scripts/inject_context.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

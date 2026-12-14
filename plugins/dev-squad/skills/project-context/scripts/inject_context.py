@@ -113,6 +113,8 @@ def open_regular(path):
 
 def inside(base, path):
     base, path = os.path.realpath(base), os.path.realpath(path)
+    if sys.platform in ("darwin", "win32"):  # case-insensitive file systems by default
+        base, path = os.path.normcase(base).lower(), os.path.normcase(path).lower()
     try:
         return os.path.commonpath([base, path]) == base
     except ValueError:
@@ -304,8 +306,12 @@ def approve(pack, root, record):
         raise RuntimeError("the approval store would be inside the repository; set DEV_SQUAD_STATE_DIR outside it")
     directory = os.path.dirname(path)
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    if hasattr(os, "getuid") and os.stat(directory).st_uid == os.getuid():
-        os.chmod(directory, 0o700)  # an older or umask-002 directory would make the hook ignore the store
+    default = os.path.join(home_dir(), ".claude", "dev-squad")
+    if os.path.realpath(directory) == os.path.realpath(default) and hasattr(os, "getuid") \
+            and os.stat(directory).st_uid == os.getuid():
+        os.chmod(directory, 0o700)  # our own directory; an older or umask-002 one would make the hook ignore it
+    if not private(os.stat(directory)):
+        raise RuntimeError(f"the approval store directory is not private: chmod 700 {clean(directory)}")
     approvals, _ = load_approvals(root)
     approvals[os.path.realpath(pack)] = record
     fd, tmp = tempfile.mkstemp(prefix=".approved-packs.", dir=directory)
@@ -501,8 +507,8 @@ def cli(argv):
     current = record_digest(record)
     if argv[0] == "--status":
         approved, why = approval(pack, root)
-        print(f"{why}: {pack}\ndigest: {current[:12]}  (files: {', '.join(pack_files(pack))})\n"
-              f"store: {state_file(root)}")
+        store = state_file(root) or "none (it would be inside the repository; set DEV_SQUAD_STATE_DIR outside it)"
+        print(f"{why}: {pack}\ndigest: {current[:12]}  (files: {', '.join(pack_files(pack))})\nstore: {store}")
         return 0 if approved else 1
     wanted = argv[3].lower()
     if len(wanted) < 12 or not current.startswith(wanted):

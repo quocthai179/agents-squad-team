@@ -323,14 +323,42 @@ class InjectContextTest(unittest.TestCase):
         rel = self.hook("SubagentStart", "dev-squad:developer", env={"DEV_SQUAD_PROJECT_DIR": "elsewhere"})
         self.assertIn("make check", rel)  # relative override ignored, the repo's approved pack is used
 
-    def test_group_writable_store_is_not_trusted_and_approve_repairs_its_own_dir(self):
+    def test_group_writable_store_is_not_trusted_until_made_private(self):
         os.chmod(os.path.join(self.state, "approved-packs.json"), 0o666)
         self.assertIn("approval store is not private", self.hook("SessionStart"))
         os.chmod(os.path.join(self.state, "approved-packs.json"), 0o600)
-        os.chmod(self.state, 0o775)  # umask 002 directory from an older version
+        os.chmod(self.state, 0o775)  # umask 002 directory
         self.assertIn("approval store is not private", self.hook("SessionStart"))
+        digest = re.search(r"digest: ([0-9a-f]{12})", self.status().stdout).group(1)
+        res = run([INJECT, "--approve", self.pack, "--digest", digest], self.root, env={"DEV_SQUAD_STATE_DIR": self.state})
+        self.assertIn("not private: chmod 700", res.stderr)  # a custom directory is never chmod-ed for the user
+        os.chmod(self.state, 0o700)
         self.approve()
         self.assertIn("make check", self.hook("SubagentStart", "dev-squad:developer"))
+
+    def test_approve_refuses_a_non_private_custom_store_without_touching_it(self):
+        shared = os.path.join(self.tmp.name, "shared")
+        os.makedirs(shared)
+        os.chmod(shared, 0o777)
+        digest = re.search(r"digest: ([0-9a-f]{12})", self.status().stdout).group(1)
+        res = run([INJECT, "--approve", self.pack, "--digest", digest], self.root, env={"DEV_SQUAD_STATE_DIR": shared})
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("not private: chmod 700", res.stderr)
+        self.assertEqual(os.stat(shared).st_mode & 0o777, 0o777)
+        self.assertEqual(os.listdir(shared), [])
+
+    def test_pathspecs_cover_the_repo_root_from_a_subdirectory(self):
+        review = read(os.path.join(PLUGIN, "commands", "review.md"))
+        specs = re.findall(r"'(:\(top,glob,icase\)[^']+)'", review)
+        self.assertEqual(len(specs), 3)
+        with tempfile.TemporaryDirectory() as repo:
+            git = lambda *a, cwd=repo: subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True)
+            git("init", "-q", "-b", "main")
+            git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "base")
+            write(os.path.join(repo, ".Claude", "agents", "x.md"), "---\nname: team-reviewer\n---\n")
+            os.makedirs(os.path.join(repo, "pkg"))
+            out = git("status", "--porcelain", "--", *specs, cwd=os.path.join(repo, "pkg"))
+            self.assertIn(".Claude/agents", out.stdout)  # non-empty output: the gate skips the project reviewer
 
     def test_old_format_approval_asks_for_a_new_one(self):
         write(os.path.join(self.state, "approved-packs.json"), json.dumps({os.path.realpath(self.pack): "ab" * 32}))
@@ -517,8 +545,9 @@ class WiringTest(unittest.TestCase):
         self.assertIn("never loosens these", read(os.path.join(PLUGIN, "skills", "project-context", "SKILL.md")))
         review = read(os.path.join(PLUGIN, "commands", "review.md"))
         self.assertIn("`run-alongside`", review)
-        self.assertIn("':(glob,icase)**/.claude/agents/**'", review)
-        self.assertIn("':(glob,icase)**/.claude/agent-memory*/**'", review)
+        self.assertIn("':(top,glob,icase)**/.claude/agents/**'", review)
+        self.assertIn("':(top,glob,icase)**/.claude/agent-memory*/**'", review)
+        self.assertIn("contains only `Read`, `Grep`, `Glob`", review)
         self.assertIn("exactly one file in any `.claude/agents/` directory", review)
         self.assertIn("uses only the keys `name`, `description`, `tools`, `disallowedTools`, `model`, `color`, `maxTurns` and `effort`", review)
         self.assertIn("never removes, merges away or downgrades a finding", review)

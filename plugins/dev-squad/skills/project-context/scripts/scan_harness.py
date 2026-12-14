@@ -269,7 +269,8 @@ def scan(root):
             entry["lines"] = text.count("\n") + 1
             if kind in ("claude-agent", "claude-command", "claude-skill"):
                 entry["frontmatter"] = frontmatter(text)
-            entry["headings"] = headings(text)
+            if path.endswith((".md", ".mdc")):  # never from CODEOWNERS or extension-less rule files
+                entry["headings"] = headings(text)
             hints = conflict_hints(text, path)
             if hints:
                 entry["conflict_hints"] = hints
@@ -284,7 +285,9 @@ def agent_name(entry):
 
 
 def oneline(text):
-    return re.sub(r"\s+", " ", text or "").replace("|", "\\|").strip()
+    """Untrusted text (descriptions, names, paths) made safe for a markdown table cell in a draft."""
+    text = re.sub(r"[`<>\x00-\x1f\x7f]", " ", str(text or ""))
+    return re.sub(r"\s+", " ", text).replace("|", "\\|").strip()
 
 
 def draft_project(inv):
@@ -300,11 +303,11 @@ def draft_project(inv):
         "",
     ]
     for s in inv["sources"]:
-        lines.append(f"- `{s['path']}` ({s['kind']})")
+        lines.append(f"- `{oneline(s['path'])}` ({s['kind']})")
     lines += ["", "## Commands", "", "TODO: the exact build, lint, format, type-check and test commands, and when to run each.", ""]
     for s in by_kind.get("commands", []):
         if s.get("names"):
-            lines.append(f"- `{s['path']}`: " + ", ".join(f"`{n}`" for n in s["names"][:30]))
+            lines.append(f"- `{oneline(s['path'])}`: " + ", ".join(f"`{oneline(n)}`" for n in s["names"][:30]))
     lines += ["", "## Rules", "",
               "TODO: one rule per bullet, each ending with `Source: <path>:<line>`. Keep the project's MUST/NEVER wording.", "",
               "## Conventions", "", "TODO: naming, structure, error handling, logging, testing, commit and branch style.", "",
@@ -314,9 +317,9 @@ def draft_project(inv):
               "TODO: each point where the project's harness and the squad's safety rules differ, with the user's decision.", ""]
     hints = [h for s in inv["sources"] for h in s.get("conflict_hints", [])]
     for h in hints:
-        lines.append(f"- [ ] `{h['where']}` ({h['tag']}): TODO decide")
+        lines.append(f"- [ ] `{oneline(h['where'])}` ({h['tag']}): TODO decide")
     if inv["personal"]:
-        lines += ["", "<!-- Personal files, not imported: " + ", ".join(inv["personal"]) + " -->"]
+        lines += ["", "<!-- Personal files, not imported: " + ", ".join(oneline(p).replace("--", "- -") for p in inv["personal"]) + " -->"]
     return "\n".join(lines) + "\n"
 
 
@@ -333,7 +336,7 @@ def draft_agents(inv):
         if s["kind"] == "claude-agent":
             fm = s.get("frontmatter", {})
             desc = oneline(fm.get("description", ""))[:160]
-            lines.append(f"| `{agent_name(s)}` (`{s['path']}`) | {desc} | TODO | TODO | TODO |")
+            lines.append(f"| `{oneline(agent_name(s))}` (`{oneline(s['path'])}`) | {desc} | TODO | TODO | TODO |")
     cmds = [s for s in inv["sources"] if s["kind"] in ("claude-command", "claude-skill")]
     if cmds:
         lines += ["", "## Project commands and skills", "", "| Name | Path | Use it for |", "|---|---|---|"]
@@ -342,12 +345,12 @@ def draft_agents(inv):
             name = fm.get("name") or os.path.splitext(os.path.basename(s["path"]))[0]
             if s["kind"] == "claude-skill":
                 name = fm.get("name") or s["path"].split("/")[-2]
-            lines.append(f"| `{name}` | `{s['path']}` | {oneline(fm.get('description', ''))[:160] or 'TODO'} |")
+            lines.append(f"| `{oneline(name)}` | `{oneline(s['path'])}` | {oneline(fm.get('description', ''))[:160] or 'TODO'} |")
     settings = [s for s in inv["sources"] if s["kind"] in ("claude-settings", "mcp")]
     if settings:
         lines += ["", "## Harness the project already enforces", ""]
         for s in settings:
-            lines.append(f"- `{s['path']}`: {json.dumps(s.get('summary', {}), sort_keys=True)}")
+            lines.append(f"- `{oneline(s['path'])}`: {oneline(json.dumps(s.get('summary', {}), sort_keys=True))}")
     return "\n".join(lines) + "\n"
 
 

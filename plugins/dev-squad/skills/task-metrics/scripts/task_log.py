@@ -52,13 +52,19 @@ def metrics_dir():
     # On Windows, never run a git.exe that the repository ships in the current directory.
     os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
     try:
-        out = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True, timeout=10)
+        # safe.bareRepository: a clone can carry a bare repository in a subfolder; never take that for the git directory.
+        out = subprocess.run(["git", "-c", "safe.bareRepository=explicit", "rev-parse", "--git-common-dir"],
+                             capture_output=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise BadInput(f"cannot run git: {exc}")
     common = os.fsdecode(out.stdout).rstrip("\r\n")
     if out.returncode or not common:
         raise BadInput("not in a git repository; set DEV_SQUAD_METRICS_DIR to a folder for the log")
-    return os.path.join(os.path.abspath(common), "dev-squad", "metrics")
+    directory = os.path.join(os.path.abspath(common), "dev-squad", "metrics")
+    for part in (os.path.dirname(directory), directory):  # git older than 2.38 ignores safe.bareRepository
+        if os.path.islink(part):
+            raise BadInput(f"{part} is a symlink; refusing to use it")
+    return directory
 
 
 def parse_time(text):
@@ -269,7 +275,7 @@ def to_markdown(r):
         ranked = sorted(r["squad_rework_sources"].items(), key=lambda kv: (-kv[1], kv[0]))
         lines += ["", "Squad rework by source: " + ", ".join(f"{k} {v}" for k, v in ranked)]
     if r["tasks_with_unresumed_wait"]:
-        lines += ["", "Active time too low (a wait without resume): " + ", ".join(r["tasks_with_unresumed_wait"])]
+        lines += ["", "Active time may be too low (no resume after a wait): " + ", ".join(r["tasks_with_unresumed_wait"])]
     if r["open_tasks"]:
         lines += ["", "Not finished (excluded): " + ", ".join(f"{t['task']} (since {t['started']})"
                                                               for t in r["open_tasks"])]

@@ -81,7 +81,7 @@ A reviewer who has read why the author thinks the code is right tends to agree. 
 
 Leave out everything the author says about their own work: the Handoff block, summaries, the ✅ checklist, debug or perf reports by the agent that wrote the fix, explanations of why something is safe, claimed test results, and your own opinion of the code. Labelling a claim "unverified" does not help: it still steers the reviewer, so leave it out. Never write "already tested", "should be fine" or "just check X".
 
-- **Re-review**: give the reviewer its own previous findings (inline, or the path of its own report) and the new diff, not the author's account of the fix.
+- **Re-review**: give the reviewer its own previous findings, pasted into the brief (a report file in the branch could be forged), and the new diff, not the author's account of the fix.
 - **Disputed finding**: do not pass the rebuttal to the reviewer or drop the finding. Show the user both sides; the user decides.
 - **Surgical change**: `fix-plan.md` and `hunks.md` are needed for the scope check. The reviewer reads the diff and notes its own findings first, then opens them.
 

@@ -51,7 +51,7 @@ python3 <skill>/scripts/task_log.py report --days 30     # add --json for the ra
 - **Tasks sent back** counts done tasks with at least one `rework`. **Escaped defects** were found after `finish`.
 - The report compares squad and solo within one task type, and only with at least 5 done tasks on each side. Below that, tell the user there is not enough data. Do not estimate a speed-up yourself. Check the **Sizes** column too: if one side has mostly large tasks, the comparison is not fair, so say that.
 - Fast with many send-backs or escaped defects is not better. Read the columns together.
-- If the report lists tasks with a wait without `resume`, their active time is too low. Say so.
+- If the report lists tasks with no `resume` after a wait, their active time may be too low, unless the task really ended there. Say so.
 
 ## Where the data lives
 

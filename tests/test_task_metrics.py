@@ -61,7 +61,7 @@ class TaskLogTest(unittest.TestCase):
         self.log("resume", "a", "--at", "2026-01-01T10:30:00Z")
         self.log("finish", "a", "--at", "2026-01-01T11:00:00Z")
         self.assertEqual(self.report()["groups"][0]["median_active_min"], 40.0)
-        self.assertIn("Active time too low (a wait without resume): a", self.log("report"))
+        self.assertIn("Active time may be too low (no resume after a wait): a", self.log("report"))
 
     def test_clock_set_back_does_not_lose_the_event(self):
         self.log("start", "a", "--type", "other")
@@ -208,6 +208,18 @@ class TaskLogTest(unittest.TestCase):
         self.log("finish", "a", cwd=sub)
         self.assertEqual(self.report()["groups"][0]["done"], 1)
         self.assertEqual(os.listdir(self.metrics), ["a.jsonl"])
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "needs POSIX symlinks")
+    def test_bare_repository_shipped_in_a_clone_cannot_redirect_the_log(self):
+        victim = os.path.join(self.root, "victim")
+        os.mkdir(victim)
+        bare = os.path.join(self.repo, "tools", "fixture")
+        self.git("init", "-q", "--bare", bare)
+        os.symlink(victim, os.path.join(bare, "dev-squad"))
+        self.log("start", "a", "--type", "other", ok=False, cwd=bare)
+        os.symlink(victim, os.path.join(self.repo, ".git", "dev-squad"))  # what an older git would resolve to
+        self.assertIn("symlink", self.log("start", "a", "--type", "other", ok=False))
+        self.assertEqual(os.listdir(victim), [])
 
     def test_outside_a_repository_needs_a_folder(self):
         self.assertIn("DEV_SQUAD_METRICS_DIR", self.log("start", "a", "--type", "other", ok=False, cwd=self.root))

@@ -309,6 +309,7 @@ class SafeguardsTest(unittest.TestCase):
                             ("orchestrator", orchestrator)):
             with self.subTest(where=where):
                 self.assertIn("Plan approval gate", text)
+                self.assertIn("the user's own message for this request waives the stop", text)
 
     def test_only_the_user_can_skip_the_gate_and_only_this_gate(self):
         self.assertIn("Only the user can skip the gate", self.playbook)

@@ -45,7 +45,7 @@ claude.ai chats are not on disk. Use conversation-search tools only if they are 
 **2. Squad artifacts.**
 - dev-squad: `.squad/TASKS.md`, `.squad/LESSONS.md`, `.squad/reports/`, `.squad/incidents/`, `.squad/design/`, `.squad/adr/`, `.squad/perf/`, earlier `.squad/audit/`.
 - lab: `research/PROJECT.md`, `research/lessons/LESSONS.md`, `research/lessons/squad-issues.md`, `research/lessons/retros/`, `research/experiments/*/` (ledger, `FINDINGS.md`), `research/reviews/`, `research/decisions.md`.
-- task metrics: in each project that has `.squad/metrics/`, run `python3 <plugin>/skills/task-metrics/scripts/task_log.py report --days 30` from inside that project (`<plugin>` is two levels above this skill's directory). Report the numbers as they are. Where it says "not enough data", write that and draw no conclusion about speed.
+- task metrics: run `python3 <plugin>/skills/task-metrics/scripts/task_log.py report --days 30` from inside each project (`<plugin>` is two levels above this skill's directory). Report the numbers as they are. Where it says "not enough data", write that and draw no conclusion about speed.
 
 Search for them in the projects the miner lists (overview → projects) and in the current repository.
 

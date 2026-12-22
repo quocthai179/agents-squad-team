@@ -46,7 +46,7 @@ When invoking them through the Agent tool, the subagent type is namespaced with 
    - *Release/infra*: devops-engineer ∥ database-engineer (pending migrations) → security-auditor → tech-writer (changelog)
    - *Schema/data change*: database-engineer (plan) → database-engineer ∥ developer → qa-engineer (migrate up/down) → code-reviewer ∥ database-engineer → tech-writer (rollout notes)
    - *Production incident*: sre-incident-responder (triage, mitigation proposals) → debugger / performance-engineer / database-engineer / devops-engineer (root cause) → developer → code-reviewer → sre-incident-responder (postmortem) → project-manager (action items)
-   - *UI change*: (business-analyst) → ui-engineer (DESIGN.md via `ui-context`, builds, verifies in a browser) → design-reviewer ∥ code-reviewer → qa-engineer (visual/a11y tests). A feature with UI routes its UI tasks to ui-engineer, not developer.
+   - *UI change*: (business-analyst) → **user approves the plan** (new behaviour only) → ui-engineer (DESIGN.md via `ui-context`, builds, verifies in a browser) → design-reviewer ∥ code-reviewer → qa-engineer (visual/a11y tests). A feature with UI routes its UI tasks to ui-engineer, not developer.
    - *Upgrade / CVE patch*: dependency-upgrader (plan, then stepwise execution) → qa-engineer ∥ security-auditor ∥ performance-engineer → code-reviewer → tech-writer
 3. **Write a dispatch plan** before executing:
 

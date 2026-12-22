@@ -5,7 +5,7 @@ description: Log and report how long real tasks take, how often work is sent bac
 
 # Task metrics: measure the squad instead of trusting the feeling
 
-People misjudge how much AI tools speed them up, so the squad records what happened on real tasks. `scripts/task_log.py` (in this skill's base directory) appends timestamped events to `.squad/metrics/<task>.jsonl`. It uses only the standard library and sends nothing anywhere.
+People misjudge how much AI tools speed them up, so the squad records what happened on real tasks. `scripts/task_log.py` (in this skill's base directory) appends timestamped events to one local file per task. It uses only the standard library and sends nothing anywhere.
 
 ## Who logs, and when
 
@@ -15,7 +15,7 @@ Only the main session logs, or the orchestrator running as the main agent. Sub-a
 |---|---|
 | The task starts | `task_log.py start <slug> --type feature --size M` |
 | You stop to wait for the user (an approval gate, a question) | `task_log.py wait <slug>` before asking |
-| The user answered | `task_log.py resume <slug>` |
+| The user answered, always, before you work on | `task_log.py resume <slug>` (without it, the work that follows counts as waiting) |
 | Finished work goes back to an agent to be redone | `task_log.py rework <slug> --source qa` |
 | The final summary | `task_log.py finish <slug>`, or `--outcome abandoned` |
 | A bug turns out to come from a finished, logged task | `task_log.py escape <that slug> --note "<report path>"` |
@@ -51,7 +51,8 @@ python3 <skill>/scripts/task_log.py report --days 30     # add --json for the ra
 - **Tasks sent back** counts done tasks with at least one `rework`. **Escaped defects** were found after `finish`.
 - The report compares squad and solo within one task type, and only with at least 5 done tasks on each side. Below that, tell the user there is not enough data. Do not estimate a speed-up yourself. Check the **Sizes** column too: if one side has mostly large tasks, the comparison is not fair, so say that.
 - Fast with many send-backs or escaped defects is not better. Read the columns together.
+- If the report lists tasks with a wait without `resume`, their active time is too low. Say so.
 
 ## Where the data lives
 
-`.squad/metrics/` in the main worktree, so linked worktrees share one log. The script gives a new folder a `.gitignore` containing `*`: timings are personal and are not committed by accident. On a machine that is thrown away (a cloud session), that means the log is lost with it. To keep it, the user either sets `DEV_SQUAD_METRICS_DIR` to a folder that persists, or removes that `.gitignore` and commits the folder. Never do either without asking.
+In `dev-squad/metrics/` inside the repository's git directory. Git never commits it, all worktrees share it, and a cloned repository cannot plant log files there. It disappears with the clone: on a machine that is thrown away (a cloud session) the log is lost. To keep it, or to log outside a git repository, the user sets `DEV_SQUAD_METRICS_DIR` to a folder that persists. Never choose or commit that folder without asking.

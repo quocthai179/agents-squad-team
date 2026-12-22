@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """task_log: measure whether the squad helps, from real tasks (stdlib only, local files only).
 
-One append-only file per task, .squad/metrics/<task>.jsonl, holds timestamped events. The report turns them
+One append-only file per task, <task>.jsonl, holds timestamped events. The report turns them
 into active and elapsed time, rework and escaped defects, for tasks done with the squad and without it.
 
 Usage:
   task_log.py start  <task> --type feature [--mode squad|solo] [--size S|M|L]
   task_log.py wait   <task>                      # waiting for the user: does not count as active time
-  task_log.py resume <task>                      # optional: the next event of any kind also ends a wait
+  task_log.py resume <task>                      # the user answered; without it, the work after a wait counts as waiting
   task_log.py rework <task> --source qa|review|security|design|guard|user|other [--note "..."]
   task_log.py finish <task> [--outcome done|abandoned]
   task_log.py escape <task> [--note "..."]       # a defect found after the task was finished
   task_log.py report [--days N] [--json]
 
---at <ISO time with offset> back-fills an event. The files live in the main worktree's .squad/metrics/, or in
-$DEV_SQUAD_METRICS_DIR when it is set. A new .squad/metrics/ gets a .gitignore, so it is never committed by accident.
+--at <ISO time with offset> back-fills an event. The files live in dev-squad/metrics/ inside the repository's git
+directory: never committed, shared by all worktrees, and out of reach of the files a clone brings along. Set
+$DEV_SQUAD_METRICS_DIR to keep them elsewhere (required outside a git repository).
 
 Exit codes: 0 ok, 2 bad input (nothing was written).
 """
@@ -45,37 +46,19 @@ class BadInput(Exception):
 
 
 def metrics_dir():
-    """(directory, is it the default one). Linked worktrees share the main worktree's log."""
     override = os.environ.get("DEV_SQUAD_METRICS_DIR")
     if override:
-        return os.path.abspath(os.path.expanduser(override)), False
-
-    def rev_parse(flag):
-        try:
-            out = subprocess.run(["git", "rev-parse", flag], capture_output=True, text=True, timeout=10)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        return os.path.abspath(out.stdout.rstrip("\n")) if out.returncode == 0 and out.stdout.strip() else None
-
-    common = rev_parse("--git-common-dir")
-    if common and os.path.basename(common) == ".git":
-        root = os.path.dirname(common)
-    else:  # submodule, bare repository or no repository
-        root = rev_parse("--show-toplevel") or os.getcwd()
-    return os.path.join(root, ".squad", "metrics"), True
-
-
-def prepare_dir(path, default):
-    if default:  # a cloned repository must not redirect the writes elsewhere
-        for part in (os.path.dirname(path), path):
-            if os.path.islink(part):
-                raise BadInput(f"{part} is a symlink; refusing to write through it")
-    if os.path.isdir(path):
-        return
-    os.makedirs(path)
-    if default:
-        with open(os.path.join(path, ".gitignore"), "w", encoding="utf-8") as fh:
-            fh.write("*\n")
+        return os.path.abspath(os.path.expanduser(override))
+    # On Windows, never run a git.exe that the repository ships in the current directory.
+    os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
+    try:
+        out = subprocess.run(["git", "rev-parse", "--git-common-dir"], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise BadInput(f"cannot run git: {exc}")
+    common = os.fsdecode(out.stdout).rstrip("\r\n")
+    if out.returncode or not common:
+        raise BadInput("not in a git repository; set DEV_SQUAD_METRICS_DIR to a folder for the log")
+    return os.path.join(os.path.abspath(common), "dev-squad", "metrics")
 
 
 def parse_time(text):
@@ -85,7 +68,21 @@ def parse_time(text):
         raise BadInput(f"not an ISO time: {text!r}")
     if when.tzinfo is None:
         raise BadInput(f"time needs an offset, e.g. 2026-01-31T09:00:00+07:00: {text!r}")
-    return when.astimezone(UTC)
+    try:
+        return when.astimezone(UTC)
+    except OverflowError:
+        raise BadInput(f"time out of range: {text!r}")
+
+
+def is_valid(event):
+    kind = event["event"]
+    if kind == "start":
+        return event.get("type") in TYPES and event.get("mode") in MODES and event.get("size") in (*SIZES, None)
+    if kind == "rework":
+        return event.get("source") in SOURCES
+    if kind == "finish":
+        return event.get("outcome") in OUTCOMES
+    return kind in EVENTS
 
 
 def read_events(path):
@@ -97,10 +94,10 @@ def read_events(path):
                 continue
             try:
                 event = json.loads(line)
-                if event["event"] not in EVENTS:
-                    raise BadInput("unknown event")
+                if not is_valid(event):
+                    raise BadInput("not an event this script writes")
                 event["when"] = parse_time(event["at"])
-            except (ValueError, KeyError, TypeError, RecursionError, BadInput):
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError, BadInput):
                 bad += 1
                 continue
             events.append(event)
@@ -113,10 +110,10 @@ def state_of(events):
         return "none"
     if "finish" not in kinds:
         return "waiting" if kinds[-1] == "wait" else "open"
-    return next(e.get("outcome") for e in events if e["event"] == "finish") or "done"
+    return next(e["outcome"] for e in events if e["event"] == "finish")
 
 
-ALLOWED = {"wait": ("open",), "resume": ("waiting",), "rework": ("open", "waiting"),
+ALLOWED = {"wait": ("open", "waiting"), "resume": ("waiting",), "rework": ("open", "waiting"),
            "finish": ("open", "waiting"), "escape": ("done",)}
 
 
@@ -125,26 +122,27 @@ def record(args):
         raise BadInput(f"task name must match {TASK_RE.pattern}: {args.task!r}")
     now = datetime.datetime.now(UTC)
     when = parse_time(args.at) if args.at else now
-    if when > now + datetime.timedelta(minutes=1):
+    if when > now:
         raise BadInput("--at is in the future")
-    directory, default = metrics_dir()
+    directory = metrics_dir()
     path = os.path.join(directory, args.task + ".jsonl")
     if os.path.islink(path):
         raise BadInput(f"{path} is a symlink; refusing to write through it")
     if args.cmd == "start":
         if os.path.exists(path):
             raise BadInput(f"task {args.task!r} already has a log; pick another name")
-        prepare_dir(directory, default)
+        os.makedirs(directory, exist_ok=True)
     else:
         if not os.path.isfile(path):
             raise BadInput(f"no log for task {args.task!r}; run start first")
-        prepare_dir(directory, default)
         events, _ = read_events(path)
         state = state_of(events)
         if state not in ALLOWED[args.cmd]:
             raise BadInput(f"cannot record {args.cmd}: task {args.task!r} is {state}")
-        if when < events[-1]["when"]:
-            raise BadInput(f"--at is before the last event ({events[-1]['at']})")
+        last = events[-1]["when"]
+        if args.at and when < last:
+            raise BadInput(f"--at is before the last event ({last.isoformat()})")
+        when = max(when, last)  # the clock may have been set back
     event = {"event": args.cmd, "at": when.isoformat(timespec="seconds" if args.at else "milliseconds")}
     for key in ("type", "mode", "size", "source", "outcome", "note"):
         value = getattr(args, key, None)
@@ -154,19 +152,18 @@ def record(args):
     if args.cmd == "start":
         flags |= os.O_CREAT | os.O_EXCL
     with os.fdopen(os.open(path, flags, 0o644), "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(event, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(event) + "\n")
     print(f"{args.cmd}: {args.task} ({path})")
 
 
 def measure(task, events):
     start = next(e for e in events if e["event"] == "start")
-    info = {"task": task, "type": start.get("type") if start.get("type") in TYPES else "other",
-            "mode": start.get("mode") if start.get("mode") in MODES else "squad",
-            "size": start.get("size") if start.get("size") in SIZES else None,
+    info = {"task": task, "type": start["type"], "mode": start["mode"], "size": start.get("size"),
             "state": state_of(events), "started": start["when"], "finished": None,
-            "rework": [e.get("source") if e.get("source") in SOURCES else "other"
-                       for e in events if e["event"] == "rework"],
-            "escaped": sum(e["event"] == "escape" for e in events)}
+            "rework": [e["source"] for e in events if e["event"] == "rework"],
+            "escaped": sum(e["event"] == "escape" for e in events),
+            "unresumed": any(e["event"] == "wait" and after["event"] != "resume"
+                             for e, after in zip(events, events[1:]))}
     finish = next((e for e in events if e["event"] == "finish"), None)
     if finish:
         info["finished"] = finish["when"]
@@ -232,11 +229,12 @@ def build_report(directory, days):
     groups = {key: summarise(value) for key, value in groups.items()}
     sources = {}
     for t in closed:
-        for source in t["rework"] if t["mode"] == "squad" else ():
+        for source in t["rework"] if (t["mode"], t["state"]) == ("squad", "done") else ():
             sources[source] = sources.get(source, 0) + 1
     return {"directory": directory, "days": days, "malformed_lines": bad,
             "groups": [dict(mode=m, type=k, **groups[m, k]) for m, k in sorted(groups)],
             "comparison": compare(groups), "squad_rework_sources": sources,
+            "tasks_with_unresumed_wait": sorted(t["task"] for t in closed if t["unresumed"]),
             "open_tasks": [{"task": t["task"], "started": t["started"].isoformat(timespec="minutes")}
                            for t in tasks if not t["finished"]]}
 
@@ -270,6 +268,8 @@ def to_markdown(r):
     if r["squad_rework_sources"]:
         ranked = sorted(r["squad_rework_sources"].items(), key=lambda kv: (-kv[1], kv[0]))
         lines += ["", "Squad rework by source: " + ", ".join(f"{k} {v}" for k, v in ranked)]
+    if r["tasks_with_unresumed_wait"]:
+        lines += ["", "Active time too low (a wait without resume): " + ", ".join(r["tasks_with_unresumed_wait"])]
     if r["open_tasks"]:
         lines += ["", "Not finished (excluded): " + ", ".join(f"{t['task']} (since {t['started']})"
                                                               for t in r["open_tasks"])]
@@ -307,8 +307,8 @@ def main(argv=None):
         if args.cmd == "report":
             if args.days is not None and not 0 < args.days <= 36500:
                 raise BadInput("--days must be between 1 and 36500")
-            report = build_report(metrics_dir()[0], args.days)
-            print(json.dumps(report, indent=2, ensure_ascii=False) if args.json else to_markdown(report))
+            report = build_report(metrics_dir(), args.days)
+            print(json.dumps(report, indent=2) if args.json else to_markdown(report))
         else:
             record(args)
     except (BadInput, OSError) as exc:

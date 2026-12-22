@@ -1,5 +1,5 @@
 ---
-description: UI pipeline — design-system context → ui-engineer builds and verifies in a browser → design-reviewer ∥ code-reviewer → qa-engineer adds visual/a11y tests
+description: UI pipeline — design-system context → you approve the plan for new behaviour → ui-engineer builds and verifies in a browser → design-reviewer ∥ code-reviewer → qa-engineer adds visual/a11y tests
 argument-hint: <UI change, e.g. "settings page with profile form and danger zone", "fix table overflow on mobile">
 ---
 
@@ -12,7 +12,8 @@ Log the task with the `task-metrics` skill, type `ui` (see "Task log" in the `sq
 1. **Context**
    - If `.squad/ui/DESIGN.md` is missing, build it first with the `ui-context` skill, i.e. `/dev-squad:ui-init`. Show the user the detected stack and tokens and the inferred patterns, and confirm anything marked `ASSUMPTION:`.
    - If the request is vague about behaviour, launch `dev-squad:business-analyst` for user stories and acceptance criteria first. Every state counts: loading, empty, error, success.
-2. **Build.** Launch `dev-squad:ui-engineer` with this brief:
+   - **Approve the plan (gate).** If the request adds or changes behaviour (a new screen, form, flow or state), show the user the acceptance criteria with their states, what is out of scope, the assumptions and the slices, as "Plan approval gate" in the `squad-playbook` skill describes. Then stop: do not start step 2 without an explicit approval in the user's own message. A purely visual fix (spacing, colour, overflow, dark mode) skips this; say so.
+2. **Build**, one approved slice at a time. Launch `dev-squad:ui-engineer` with this brief:
    - the request and the acceptance criteria,
    - the DESIGN.md path,
    - the routes and components involved,

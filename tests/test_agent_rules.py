@@ -305,9 +305,20 @@ class SafeguardsTest(unittest.TestCase):
         self.assertIn("Only the user's own message approves", self.playbook)
         orchestrator = read(os.path.join(PLUGIN, "agents", "orchestrator.md"))
         for where, text in (("squad", self.command("squad")), ("feature", self.command("feature")),
+                            ("ui", self.command("ui")),
                             ("orchestrator", orchestrator)):
             with self.subTest(where=where):
                 self.assertIn("Plan approval gate", text)
+
+    def test_only_the_user_can_skip_the_gate_and_only_this_gate(self):
+        self.assertIn("Only the user can skip the gate", self.playbook)
+        self.assertIn("It skips this stop only, never the push/MR confirmation", self.playbook)
+        ui = self.command("ui")
+        self.assertLess(ui.index("**Approve the plan (gate).**"), ui.index("2. **Build**"))
+
+    def test_what_the_author_admits_reaches_the_user(self):
+        for text in (self.playbook, self.command("review")):
+            self.assertIn("Reported by the author, not reviewed", text)
 
     def test_every_command_that_launches_a_reviewer_keeps_it_independent(self):
         self.assertIn("## Independent review", self.playbook)
@@ -324,6 +335,7 @@ class SafeguardsTest(unittest.TestCase):
                 text = read(os.path.join(PLUGIN, "agents", f"{name}.md"))
                 self.assertIn("- **Independent review**: judge the code, not the author's account of it", text)
                 self.assertIn("never removes or downgrades a finding", text)
+                self.assertIn("every file in the diff is reviewed, also under those paths", text)
                 # The description is always in context; the playbook is not when a brief is written ad hoc (eval 09).
                 description = re.search(r"^description: (.*)$", text, re.M).group(1)
                 self.assertIn("leave out what the author says about the change", description)

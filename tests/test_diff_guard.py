@@ -602,7 +602,11 @@ class GitEndToEndTest(unittest.TestCase):
 
     def test_replace_refs_and_grafts_fail(self):
         self.write("src/price.py", self.FIXED)
-        self.git("replace", "--graft", self.base_sha)
+        # Not `replace --graft`: the base is a root commit, so git refuses the graft as identical unless commits are signed.
+        other = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree",
+                                self.base_sha + "^{tree}", "-m", "replaced"], cwd=self.dir, check=True,
+                               capture_output=True, text=True).stdout.strip()
+        self.git("replace", self.base_sha, other)
         res = self.guard()
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn("replace-refs", res.stdout)

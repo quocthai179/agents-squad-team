@@ -29,7 +29,7 @@ _Last updated: <YYYY-MM-DD>_
 - M1 <name> — target <date> — <status>
 
 ## Slices
-Approved: <date and slices, filled in by the main session after the user approves — or "no">
+Approved: <date and slices, filled in by the main session after the user approves; "waived by the user, <date>" if they skipped the stop; otherwise "no">
 | Slice | Delivers | Acceptance criteria | Est | Status |
 |-------|----------|---------------------|-----|--------|
 | S1 | Order status is visible in the list | AC-1.1, AC-1.2 | 3 | todo |

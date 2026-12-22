@@ -1,6 +1,6 @@
 {
   "name": "dev-squad",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "A developer squad of 18 specialized agents (orchestrator, business analyst, project manager, architect, developer, QA, code reviewer, debugger, DevOps, security auditor, performance engineer, database engineer, SRE/incident responder, dependency upgrader, tech writer, squad auditor, UI engineer, design reviewer) with workflow commands, including a surgical hotfix mode for release blockers and production patches, and a project context pack (/adopt + hook) so the squad follows each project's own rules and works alongside its agents.",
   "author": {
     "name": "quocthai179"

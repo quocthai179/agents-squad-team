@@ -15,7 +15,7 @@ $ARGUMENTS
    - `dev-squad:database-engineer` for migration, lock or schema problems,
    - `dev-squad:devops-engineer` for deploy, config or infrastructure problems,
    - `dev-squad:security-auditor` if a breach or data exposure is possible.
-4. **Fix** — `dev-squad:developer` implements the permanent fix with a regression test; `dev-squad:code-reviewer` reviews it.
+4. **Fix** — `dev-squad:developer` implements the permanent fix with a regression test; `dev-squad:code-reviewer` reviews it. Brief it as "Independent review" in the `squad-playbook` skill says: scope and intent, never the author's report or reasoning.
 5. **Postmortem** — `dev-squad:sre-incident-responder` writes the blameless `postmortem.md` (impact, UTC timeline, root cause with evidence, detection, response, action items typed prevent/detect/mitigate/process).
 6. **Follow-ups** — `dev-squad:project-manager` adds the action items to `.squad/TASKS.md` with owners and priorities. Summarise for the user: impact, root cause, fix status, open action items.
 

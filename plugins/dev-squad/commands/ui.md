@@ -7,6 +7,8 @@ Deliver this UI change with the dev-squad:
 
 $ARGUMENTS
 
+Log the task with the `task-metrics` skill, type `ui` (see "Task log" in the `squad-playbook` skill).
+
 1. **Context**
    - If `.squad/ui/DESIGN.md` is missing, build it first with the `ui-context` skill, i.e. `/dev-squad:ui-init`. Show the user the detected stack and tokens and the inferred patterns, and confirm anything marked `ASSUMPTION:`.
    - If the request is vague about behaviour, launch `dev-squad:business-analyst` for user stories and acceptance criteria first. Every state counts: loading, empty, error, success.
@@ -19,6 +21,7 @@ $ARGUMENTS
 3. **Review in parallel.**
    - `dev-squad:design-reviewer` reviews the running result against DESIGN.md. Give it the preview URL, or let it start the dev server.
    - `dev-squad:code-reviewer` reviews the diff.
+   - Brief them as "Independent review" in the `squad-playbook` skill says: scope and intent, never the author's report or reasoning.
    - Send Blocker or High design findings and 🔴 code findings back to `dev-squad:ui-engineer`, then re-review the changed screens.
 4. **Lock it in.** Launch `dev-squad:qa-engineer` to add tests for the new states. Where the project supports it, also add Playwright screenshot baselines and `@axe-core/playwright` checks for the changed routes (see the `visual-verify` CI reference).
 5. **Summarise** for the user:

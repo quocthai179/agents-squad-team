@@ -42,6 +42,7 @@ jobs:
           python db_burst.py --help > /dev/null
           python http_burst.py --help > /dev/null
           python ../../squad-audit/scripts/mine_transcripts.py --help > /dev/null
+          python ../../task-metrics/scripts/task_log.py --help > /dev/null
           python ../../ui-context/scripts/scan_ui.py --help > /dev/null
           python ../../project-context/scripts/scan_harness.py --help > /dev/null
           node ../../visual-verify/scripts/ui_check.mjs --help > /dev/null

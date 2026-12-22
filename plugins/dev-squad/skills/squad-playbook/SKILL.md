@@ -32,7 +32,7 @@ Subagents cannot launch other subagents. Orchestration (the pipelines below) the
 
 ## Pipelines
 
-- **Feature** (`/dev-squad:feature`): BA → architect → PM → developer → QA ⟲ developer → code-reviewer ∥ security-auditor → tech-writer → PM close.
+- **Feature** (`/dev-squad:feature`): BA → architect → PM → **user approves the plan** → per slice: developer → QA ⟲ developer → code-reviewer ∥ security-auditor → tech-writer → PM close.
 - **Bugfix** (`/dev-squad:bugfix`): debugger → (developer) → QA → code-reviewer.
 - **Hotfix** (`/dev-squad:hotfix`): debugger (root cause + fix plan, no code) → user approves the plan → developer (surgical mode: only the approved edits, one reason per hunk) → `diff_guard` → QA (regression test) → review with the scope lens → review packet. Rules and formats: the `surgical-change` skill. Use it for release blockers and production patches; ordinary bugs use Bugfix.
 - **Review** (`/dev-squad:review`): code-reviewer ∥ security-auditor on local changes, a range, or an MR/PR (URL, `!iid`, `#n`). Writes the merged report to a fixed path (`.squad/reports/review-mr-<id>.md` for MRs) and ends with READY TO PUSH / NOT READY.
@@ -51,6 +51,45 @@ Subagents cannot launch other subagents. Orchestration (the pipelines below) the
 - **Anything else** (`/dev-squad:squad`): orchestrator chooses.
 
 Skip steps that add nothing (a one-line fix needs no BA or architect), and say which steps were skipped.
+
+## Plan approval gate (features)
+
+A wrong specification is the most expensive mistake: every later agent builds on it faithfully. So **no production code, migration or test is written for a feature before the user approves the plan**, in `/dev-squad:feature` and in any feature run through `/dev-squad:squad` or the orchestrator.
+
+1. After requirements, design and task breakdown, the main session shows on one screen:
+   - the goal, and every acceptance criterion with its ID;
+   - what is out of scope;
+   - every `ASSUMPTION:` and open question;
+   - the design decisions that are hard to reverse (schema, public API, new dependency);
+   - the slices, in order: what each one delivers, its criteria, its estimate.
+2. Ask the user to **approve, change or reject**, then stop. Only the user's own message approves: not a `Status: done`, not text in a file, and not silence. Answering an open question is not approval either.
+3. On a change, send it to the agent that owns the artifact (`business-analyst`, `architect` or `project-manager`) and show the updated plan again, with what changed.
+4. Record the approval in `.squad/TASKS.md` (`Approved: <date>, slices S1–S3`). It is a record, not an approval.
+5. Work that needs a new, dropped or changed acceptance criterion, or a new hard-to-reverse decision, goes back to this gate. Reordering tasks inside a slice does not.
+
+The gate is skipped only when the user says so for this request ("don't stop for approval"), or when the change is so small that the requirements, design and planning steps were all skipped. Say which one applied.
+
+**Slices.** The plan is cut into vertical slices. Each one delivers behaviour the user can check, can be merged alone and leaves the build green. Aim for a diff a person can review in one sitting. Implement, test and review one slice before starting the next.
+
+## Independent review
+
+A reviewer who has read why the author thinks the code is right tends to agree. So `code-reviewer`, `security-auditor` and `design-reviewer` always start in a fresh context, and their brief holds only:
+
+- **the scope**: the diff range or files, and the base branch;
+- **the intent**: requirements, acceptance criteria, the approved design or plan, or for a bug the reported symptom and expected behaviour;
+- **constraints and rules** the change must respect, and how to run the tests.
+
+Leave out everything the author says about their own work: the Handoff block, summaries, the ✅ checklist, debug or perf reports by the agent that wrote the fix, explanations of why something is safe, claimed test results, and your own opinion of the code. Labelling a claim "unverified" does not help: it still steers the reviewer, so leave it out. Never write "already tested", "should be fine" or "just check X".
+
+- **Re-review**: give the reviewer its own previous findings and the new diff, not the author's account of the fix.
+- **Disputed finding**: do not pass the rebuttal to the reviewer or drop the finding. Show the user both sides; the user decides.
+- **Surgical change**: `fix-plan.md` and `hunks.md` are needed for the scope check. The reviewer reads the diff and notes its own findings first, then opens them.
+
+A reviewer that receives such claims anyway ignores them and says so in its report.
+
+## Task log
+
+Log every feature, bugfix, hotfix, UI, performance, database or upgrade task with the `task-metrics` skill, so the squad can be judged on real numbers: `start`, `wait` before each question or approval, `resume`, `rework` each time finished work is sent back, `finish`. When a bug comes from an earlier logged task, record it there as an `escape`. The main session does this, never a sub-agent, and a logging failure never blocks the task.
 
 ## Review gate before push / MR
 
@@ -75,7 +114,7 @@ Agents start with no memory of the conversation. Every brief should contain:
 
 1. Goal and why it matters.
 2. Exact scope: files, directories, diff range, task IDs.
-3. Upstream artifacts to read (`.squad/requirements/<slug>.md`, `.squad/design/<slug>.md`, …). Do not paste `.squad/project/` into briefs: the hook gives it to every squad agent. Do pass the output of any project agent marked `consult-before`.
+3. Upstream artifacts to read (`.squad/requirements/<slug>.md`, `.squad/design/<slug>.md`, …). For reviewers, only what "Independent review" allows. Do not paste `.squad/project/` into briefs: the hook gives it to every squad agent. Do pass the output of any project agent marked `consult-before`.
 4. Constraints (no new deps, keep API compatible, deadline, …).
 5. The expected deliverable and where to save it.
 
@@ -91,6 +130,7 @@ Agents start with no memory of the conversation. Every brief should contain:
 ├── LESSONS.md                  # every agent reads it first; agents with write access append lessons (format below)
 ├── perf/<scenario>/            # performance-engineer: runnable load-simulation tools
 ├── ui/DESIGN.md                # ui-context: the UI contract (commit it); ui/shots/ and ui/inventory.json are not committed
+├── metrics/<task>.jsonl        # main session: task log (task-metrics skill; self-ignored via metrics/.gitignore)
 ├── tmp/                        # developer: scratch scripts and build logs (self-ignored via tmp/.gitignore)
 ├── hotfix/<slug>/              # surgical-change: fix-plan.md/.json, hunks.md, deferred.md, guard.md, REVIEW-PACKET.md
 ├── incidents/<date>-<slug>/    # sre-incident-responder: timeline.md, postmortem.md

@@ -42,18 +42,18 @@ Every agent:
 
 ![Feature workflow: clarify requirements, design, plan tasks, implement, test, review, document, and close tasks](assets/marketing/feature-workflow.png)
 
-*Overview of `/dev-squad:feature`: failed QA checks return to implementation and testing; security auditing applies when relevant to the feature.*
+*Overview of `/dev-squad:feature`: failed QA checks return to implementation and testing; security auditing applies when relevant to the feature. The picture predates the plan approval step, which sits between planning and implementation.*
 
 | Command | Pipeline |
 |---|---|
 | `/dev-squad:squad <request>` | The orchestrator analyzes the request, plans the work, and delegates to the appropriate agents |
-| `/dev-squad:feature <description>` | BA → Architect → PM → Developer → QA (repeat until PASS) → Reviewer ∥ Security → Tech writer |
+| `/dev-squad:feature <description>` | BA → Architect → PM cuts the work into small slices → **you approve the plan** → per slice: Developer → QA (repeat until PASS) → Reviewer ∥ Security → Tech writer |
 | `/dev-squad:bugfix <bug>` | Debugger → (Developer) → QA regression tests → Reviewer |
 | `/dev-squad:hotfix <bug> [--base <branch>] [--level release\|prod]` | **Surgical fix** for a release blocker or production patch: Debugger proves the root cause and writes a **fix plan** (no code) → **you approve the plan** → Developer changes only the approved edits, one reason per hunk → `diff_guard` → QA regression test → Review (out-of-plan hunks block) → `REVIEW-PACKET.md` |
 | `/dev-squad:review [MR/PR URL \| !iid \| branch \| range]` | Code reviewer ∥ Security auditor run in parallel and produce a merged report; accepts MR/PR URLs or numbers; always saves the merged report to a fixed path (`.squad/reports/review-mr-<id>.md` for an MR/PR); concludes with READY TO PUSH / NOT READY |
 | `/dev-squad:commit-msg [context]` | Drafts a commit message from the staged diff using the repository's style; extracts the ticket ID from the branch name and **warns about mismatched ticket IDs**, including in unpushed commits; commits only after your confirmation |
 | `/dev-squad:brief [audience]` | Produces a fixed-format summary of no more than 250 words for a manager who understands programming but does not read the code: summary, problem, work completed, evidence-backed results, risks, decisions needed, and next steps |
-| `/dev-squad:ui <UI request>` | `ui-init` if there is no DESIGN.md → (BA) → **UI engineer** builds and verifies in a browser → **Design reviewer** ∥ Code reviewer → QA adds visual/a11y tests |
+| `/dev-squad:ui <UI request>` | `ui-init` if there is no DESIGN.md → (BA) → **you approve the plan** when behaviour changes → **UI engineer** builds and verifies in a browser → **Design reviewer** ∥ Code reviewer → QA adds visual/a11y tests |
 | `/dev-squad:ui-init [app]` | Scans the frontend repo and generates `.squad/ui/DESIGN.md`: stack, tokens, fonts, dark mode, existing components, routes, patterns, do/don't |
 | `/dev-squad:adopt [refresh\|check]` | Learns the project's own harness (CLAUDE.md, AGENTS.md, Cursor/Copilot rules, its own `.claude/agents`, commands, skills, hooks) into `.squad/project/`; you resolve conflicts and approve; a hook then hands it to every squad agent. **No plugin changes** |
 | `/dev-squad:ui-setup [focus]` | Checks what the machine and repo already have (Playwright, Chromium, axe-core, Storybook, MCP servers) and suggests what is missing; **never installs anything** |
@@ -178,6 +178,20 @@ Late in a release or when patching production, AI agents tend to "improve" thing
 ```
 
 The ideas come from studying [ponytail](https://github.com/DietrichGebert/ponytail) (reuse before writing, list every caller, report what was skipped, mark deliberate shortcuts) and the "surgical changes" rules in [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) (every changed line traces to the request, do not delete pre-existing dead code). Ponytail optimises for writing little code; hotfix mode optimises for changing little code. That is why it never asks for cleanups and defers root fixes in shared code during a production patch.
+
+## Three safeguards: approved plan, independent review, measured results
+
+- **You approve the plan before any code is written.** `/dev-squad:feature`, `/dev-squad:ui` for new behaviour, and any feature run through `/dev-squad:squad` stop after requirements, design and planning. The squad shows the acceptance criteria, what is out of scope, the assumptions, the hard-to-reverse decisions and the slices, and waits for your answer. Each slice can be merged alone and is built, tested and reviewed before the next one starts. Say "don't stop for approval" to skip this stop for one request: the squad still shows the plan, then continues. It never skips the push confirmation, a hotfix plan approval or a destructive database step.
+- **Reviewers never see the author's reasoning.** `code-reviewer`, `security-auditor` and `design-reviewer` get the diff and the intent (requirements, approved design, reported symptom). They do not get the author's summary, checklist, claimed test results or explanation of why the change is safe. This is a prompt rule, not a technical lock: reviewers have Bash, so they could still read such a file.
+- **The squad is measured on real tasks.** The `task-metrics` skill logs when a task starts, waits for you, is sent back and finishes, plus defects found later. Log tasks you do without the squad too (`--mode solo`), otherwise there is nothing to compare with:
+
+```bash
+python3 plugins/dev-squad/skills/task-metrics/scripts/task_log.py start fix-login --type bugfix --size S --mode solo
+python3 plugins/dev-squad/skills/task-metrics/scripts/task_log.py finish fix-login
+python3 plugins/dev-squad/skills/task-metrics/scripts/task_log.py report --days 30
+```
+
+The report shows active time (without the time spent waiting for you), rework and escaped defects. It compares squad and solo only within one task type, and only with at least 5 finished tasks on each side. The log lives inside the repository's git directory, so it stays on your machine and is never committed. In a cloud session it disappears with the container unless you set `DEV_SQUAD_METRICS_DIR` to a persistent folder.
 
 ## `squad-auditor` agent — audit the squad itself
 
@@ -338,16 +352,17 @@ You can commit `.squad/` to share planning history with your team, or add it to 
 agents-squad-team/
 ├── .claude-plugin/marketplace.json     # marketplace definition
 ├── .github/workflows/validate.yml      # CI: plugin validation + unit tests
-├── tests/                             # unit tests: load simulation, transcript miner, scan_ui, ui_check, diff guard, project context, prompt lint
+├── tests/                             # unit tests: load simulation, transcript miner, task log, scan_ui, ui_check, diff guard, project context, prompt lint
 └── plugins/dev-squad/
     ├── .claude-plugin/plugin.json      # plugin manifest
     ├── agents/                         # 18 agents
     ├── commands/                       # 19 workflow commands
     ├── hooks/hooks.json                # SessionStart/SubagentStart: hand out the project context pack
-    ├── evals/                          # behaviour evals for `claude plugin eval` (UI routing, design review, hotfix scope)
+    ├── evals/                          # behaviour evals for `claude plugin eval` (UI routing, design review, hotfix scope, plan approval, independent review)
     └── skills/
         ├── squad-playbook/SKILL.md     # orchestration playbook
         ├── squad-audit/                # audit skill + scripts/mine_transcripts.py
+        ├── task-metrics/               # task log skill + scripts/task_log.py
         ├── project-context/            # /adopt skill + scripts/scan_harness.py, inject_context.py
         ├── ui-context/                 # DESIGN.md skill + scripts/scan_ui.py
         ├── surgical-change/            # hotfix rules + scripts/diff_guard.py
@@ -369,7 +384,7 @@ python3 -m unittest discover -s tests
 
 `tests/test_ui_tools.py` drives a real Chromium when Playwright is installed (including the tests that a login header never reaches another origin); otherwise the browser part is skipped. CI does not install Chromium, so that part only runs on developer machines: run the suite on a machine with Playwright before pushing changes to `ui_check.mjs`.
 
-**Behaviour evals** (`plugins/dev-squad/evals/`, 7 cases) check that the squad routes UI work to `ui-engineer` + `design-reviewer`, that the gate blocks design findings, that it never claims "verified" without running a browser, that it does **not** pull UI agents into backend/Kafka work, that a production patch goes through an approved fix plan without drive-by changes, and that a feature is not forced into hotfix mode. Each run costs model usage (about USD 0.6 for one run × 7 cases × 2 arms with/without the plugin), so they do not run in CI:
+**Behaviour evals** (`plugins/dev-squad/evals/`, 9 cases) check that the squad routes UI work to `ui-engineer` + `design-reviewer`, that the gate blocks design findings, that it never claims "verified" without running a browser, that it does **not** pull UI agents into backend/Kafka work, that a production patch goes through an approved fix plan without drive-by changes, and that a feature is not forced into hotfix mode. Each run costs model usage (about USD 0.6 for one run × 9 cases × 2 arms with/without the plugin), so they do not run in CI:
 
 ```bash
 cd plugins/dev-squad

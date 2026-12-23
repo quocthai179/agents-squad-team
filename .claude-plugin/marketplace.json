@@ -5,14 +5,14 @@
   },
   "metadata": {
     "description": "A squad of specialized Claude Code agents for software developers: orchestration, BA, task management, architecture, coding, testing, review, debugging, DevOps, security, performance, database migrations, incident response, dependency upgrades, docs and squad self-audits, plus a project context pack that lets the squad learn each project's own rules and agents.",
-    "version": "1.8.0"
+    "version": "1.9.0"
   },
   "plugins": [
     {
       "name": "dev-squad",
       "source": "./plugins/dev-squad",
       "description": "18 specialized developer agents (1 orchestrator + 17 specialists) plus slash commands that run full feature, bugfix, review, performance, DB change, incident, surgical hotfix, upgrade, sprint, release, UI and squad-audit workflows, plus load-simulation tools for reproducing sudden DB/HTTP/Kafka spikes, and /adopt to learn each project's own harness (rules, instructions, agents) into a pack the squad follows without plugin changes.",
-      "version": "1.8.0",
+      "version": "1.9.0",
       "category": "development",
       "keywords": ["agents", "subagents", "team", "orchestration", "testing", "code-review", "business-analysis", "project-management", "devops", "security", "performance", "kafka", "database", "load-testing", "spike-testing", "migrations", "sre", "incident-response", "upgrades", "hotfix", "ui", "frontend", "accessibility", "visual-testing", "project-context", "harness", "agents-md"]
     }

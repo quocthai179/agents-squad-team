@@ -15,7 +15,8 @@ Arguments: $ARGUMENTS
    - an instruction to follow its `squad-audit` skill and write `.squad/audit/<YYYY-MM-DD>/squad-audit.md`, with drafts in `drafts/` and evidence in `evidence/`.
 3. **Present** the TL;DR, the action plan and the paths to the report and drafts. Mark clearly which findings rest on "không có dữ liệu" sources.
 4. **Offer, don't apply.** Ask which quick wins or proposals the user wants applied. Only then edit agents, skills or commands, as a separate change through `dev-squad:developer` or directly, and validate it with `claude plugin validate --strict` when the plugin source is in this repository.
-5. Suggest re-running `/dev-squad:audit` in 2–4 weeks with the same window length, and comparing the metrics table.
+5. Show the task metrics section (time, rework, escaped defects, squad vs solo) as the report gives it. If there is not enough data, say so and point to the `task-metrics` skill for logging tasks done without the squad.
+6. Suggest re-running `/dev-squad:audit` in 2–4 weeks with the same window length, and comparing the metrics table.
 
 Never commit evidence files: they contain redacted conversation snippets. Do not commit or push unless the user asks. Before any push or MR, apply the review gate from the `squad-playbook` skill: run `/dev-squad:review`, resolve or have the user defer every blocking finding, then push only after the user confirms.
 

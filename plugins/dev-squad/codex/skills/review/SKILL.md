@@ -20,7 +20,7 @@ This workflow is shared with Claude Code. On Codex:
 - A project's `.claude/agents/` cannot be spawned on Codex. If `.squad/project/agents.md` calls for one, skip it and say so in your summary.
 - Anything about `~/.claude/projects` transcripts, `claude plugin` or `claude mcp` covers Claude Code only. If it is missing here, say "no data" instead of guessing.
 - If `tree_state.py` differs after the reviewers ran, put that at the top of the merged report and decide NOT READY.
-- Compare the project's Codex configuration with the base branch: `git diff --stat <base> -- ':(top,glob,icase)**/.codex/**'` and `git status --porcelain -- ':(top,glob,icase)**/.codex/**'`. It can steer the reviewers, so any change is a 🔴 finding until the user has looked at it.
+- Compare the project's Codex configuration with the base branch: `git diff --stat <base> -- ':(top,glob,icase)**/.codex' ':(top,glob,icase)**/.codex/**'` and `git status --porcelain -- ':(top,glob,icase)**/.codex' ':(top,glob,icase)**/.codex/**'`. It can steer the reviewers, so any change is a 🔴 finding until the user has looked at it.
 - Skip the project reviewers of step 2 entirely (`.claude/agents/` checks included) and report "project reviewers not run on Codex" as a non-blocking note.
 
 ## Workflow

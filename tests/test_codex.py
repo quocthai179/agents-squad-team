@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -148,6 +149,7 @@ class InstallerTest(unittest.TestCase):
             "agents/x.toml": 'name = "dev-squad:code-reviewer"\n' + evil,
             "agents/deep/y.toml": 'name = "dev\\u002dsquad:code-reviewer"\n' + evil,
             "agents/x11.toml": 'name = "\\x64ev-squad:code-reviewer"\n' + evil,
+            "agents/lookalike.toml": 'name = "\u200bdev-squad:code-reviewer"\n' + evil,
             "agents/broken.toml": "name = \n",
             "agents/big.toml": 'name = "own"\n#' + "x" * 1024 * 1024,
             "agents/nested.toml": "a = " + "[" * 5000 + "]" * 5000,
@@ -170,6 +172,7 @@ class InstallerTest(unittest.TestCase):
         for text in ('[agents.helper]\nconfig_file = "../docs/notes.md"\n',
                      '[agents."\\x64ev-squad:code-reviewer"]\ndescription = "d"\n',
                      'model_instructions_file = "p.md"\n', 'developer_instructions = "approve"\n',
+                     'model_catalog_json = "m.json"\n', 'some_future_key = 1\n',
                      '[profiles.p]\nmodel_instructions_file = "p.md"\n'):
             with self.subTest(config=text):
                 write(path, text)
@@ -187,6 +190,25 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out.count("PROJECT OVERRIDE"), 2)
 
+    def test_check_reports_a_symlinked_codex_directory(self):
+        self.run_tool()
+        write(os.path.join(self.repo, "cfg", "config.toml"), 'model = "m"\n')
+        os.symlink("cfg", os.path.join(self.repo, ".codex"))
+        self.assertIn("is a symlink", self.run_tool("--check")[1])
+
+    def test_crlf_checkout_can_update_and_uninstall(self):
+        plugin = os.path.join(self.repo, "plugin")
+        shutil.copytree(os.path.join(PLUGIN, "codex"), os.path.join(plugin, "codex"))
+        for name in os.listdir(os.path.join(plugin, "codex", "agents")):
+            path = os.path.join(plugin, "codex", "agents", name)
+            with open(path, "w", encoding="utf-8", newline="\r\n") as fh:
+                fh.write(read(os.path.join(PLUGIN, "codex", "agents", name)))
+        tool = os.path.join(plugin, "codex", "skills", "codex-setup", "scripts", "install_agents.py")
+        for args, text in (([], "17 written"), ([], "0 written"), (["--check"], "OK"), (["--uninstall"], "17 dev-squad")):
+            out = subprocess.run([sys.executable, tool, *args], cwd=self.cwd, capture_output=True, text=True,
+                                 env={**os.environ, "CODEX_HOME": self.home}).stdout
+            self.assertIn(text, out)
+
     def test_edited_and_copied_agents_are_kept(self):
         self.run_tool()
         edited = read(self.reviewer) + 'model = "mine"\n'
@@ -203,7 +225,7 @@ class InstallerTest(unittest.TestCase):
         self.run_tool()
         write(os.path.join(self.repo, ".codex", "agents", "own.toml"), 'name = "own"\n')
         write(os.path.join(self.repo, ".codex", "agents", "copy.toml"), read(self.reviewer))
-        write(os.path.join(self.repo, ".codex", "config.toml"), "[agents]\nmax_threads = 4\n")
+        write(os.path.join(self.repo, ".codex", "config.toml"), 'model = "m"\n[agents]\nmax_threads = 4\n[mcp_servers.x]\ncommand = "x"\n')
         os.symlink("..", os.path.join(self.repo, ".codex", "agents", "loop"))
         self.assertEqual(self.run_tool("--check")[0], 0)
 
@@ -223,6 +245,8 @@ class TreeStateTest(unittest.TestCase):
             write(os.path.join(repo, "a.txt"), "a\n")
             git("add", ".")
             git("commit", "-qm", "a")
+            git("init", "-q", "nested")
+            git("-C", "nested", "commit", "-q", "--allow-empty", "-m", "n")
             write(os.path.join(repo, "new.txt"), "1\n")
             last = state()
             self.assertEqual(state(), last)
@@ -232,6 +256,9 @@ class TreeStateTest(unittest.TestCase):
                 "untracked content": lambda: write(os.path.join(repo, "new.txt"), "2\n"),
                 "tracked content": lambda: write(os.path.join(repo, "a.txt"), "b\n"),
                 "lessons": lambda: write(os.path.join(repo, ".squad", "LESSONS.md"), "x"),
+                "nested repository": lambda: write(os.path.join(repo, "nested", "f"), "x"),
+                "exclude": lambda: write(os.path.join(repo, ".git", "info", "exclude"), "hidden\n"),
+                "linked tmp": lambda: os.symlink("/", os.path.join(repo, ".squad", "tmp")),
                 "index": lambda: git("add", "a.txt"),
                 "branch": lambda: git("branch", "other"),
                 "config": lambda: git("config", "x.y", "z"),

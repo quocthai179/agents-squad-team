@@ -58,7 +58,7 @@ SPAWN_NOTES = """\
 EXTRA_COMMAND_NOTES = {
     "review": """\
 - If `tree_state.py` differs after the reviewers ran, put that at the top of the merged report and decide NOT READY.
-- Compare the project's Codex configuration with the base branch: `git diff --stat <base> -- ':(top,glob,icase)**/.codex/**'` and `git status --porcelain -- ':(top,glob,icase)**/.codex/**'`. It can steer the reviewers, so any change is a 🔴 finding until the user has looked at it.
+- Compare the project's Codex configuration with the base branch: `git diff --stat <base> -- ':(top,glob,icase)**/.codex' ':(top,glob,icase)**/.codex/**'` and `git status --porcelain -- ':(top,glob,icase)**/.codex' ':(top,glob,icase)**/.codex/**'`. It can steer the reviewers, so any change is a 🔴 finding until the user has looked at it.
 - Skip the project reviewers of step 2 entirely (`.claude/agents/` checks included) and report "project reviewers not run on Codex" as a non-blocking note.
 """,
     "audit": """\

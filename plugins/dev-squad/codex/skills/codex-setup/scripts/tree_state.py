@@ -16,8 +16,8 @@ EXCLUDE = ["--", ":/", ":(top,exclude).squad/reports", ":(top,exclude).squad/tmp
            ":(top,exclude).squad/ui/shots"]
 
 
-def git(*args):
-    res = subprocess.run(["git", "-c", "core.fsmonitor=false", *args], capture_output=True)
+def git(top, *args):
+    res = subprocess.run(["git", "-c", "core.fsmonitor=false", *args], cwd=top, capture_output=True)
     if res.returncode:
         raise SystemExit(f"git {args[0]} failed: {res.stderr.decode('utf-8', 'replace').strip()}")
     return res.stdout
@@ -29,6 +29,8 @@ def describe(path):
         mode = os.lstat(path).st_mode
         if stat.S_ISLNK(mode):
             return b"link " + os.fsencode(os.readlink(path))
+        if stat.S_ISDIR(mode) and os.path.lexists(os.path.join(path, ".git")):  # submodule or nested repository
+            return b"repository " + repr(repository_state(path)).encode()
         if not stat.S_ISREG(mode):
             return b"special %o" % mode
         digest = hashlib.sha256()
@@ -40,26 +42,36 @@ def describe(path):
         return b"unreadable " + type(err).__name__.encode()
 
 
-def files(paths):
-    return b"\0".join(os.fsencode(p) + b"\0" + describe(p) for p in sorted(paths))
+def files(top, paths):
+    return b"\0".join(os.fsencode(p) + b"\0" + describe(os.path.join(top, p)) for p in sorted(paths))
+
+
+def git_path(top, *args):
+    return os.path.join(top, os.fsdecode(git(top, "rev-parse", *args)).rstrip("\n"))
+
+
+def repository_state(top):
+    common, hooks = git_path(top, "--git-common-dir"), git_path(top, "--git-path", "hooks")
+    listed = git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", *EXCLUDE).split(b"\0")
+    # the excluded directories themselves count when they are symlinks: reports would be written elsewhere
+    links = [p for p in (".squad", ".squad/reports", ".squad/tmp", ".squad/ui", ".squad/ui/shots")
+             if os.path.islink(os.path.join(top, p))]
+    state = {
+        "head": git(top, "rev-parse", "--symbolic-full-name", "HEAD") + git(top, "rev-parse", "HEAD"),
+        "refs": git(top, "for-each-ref", "refs/heads", "refs/tags", "refs/stash"),
+        "index": git(top, "ls-files", "--stage", "-z", *EXCLUDE),
+        "files": files(top, {os.fsdecode(p) for p in listed if p} | set(links)),
+        "git-config": files(common, ["config", "info/exclude", "info/attributes"])
+        + describe(git_path(top, "--git-path", "config.worktree")),
+        "git-hooks": files(hooks, os.listdir(hooks) if os.path.isdir(hooks) else []),
+    }
+    return {name: hashlib.sha256(data).hexdigest() for name, data in state.items()}
 
 
 def main():
     argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
-    os.chdir(os.fsdecode(git("rev-parse", "--show-toplevel")).rstrip("\n"))
-    common = os.path.abspath(os.fsdecode(git("rev-parse", "--git-common-dir")).rstrip("\n"))
-    hooks = os.path.abspath(os.fsdecode(git("rev-parse", "--git-path", "hooks")).rstrip("\n"))
-    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", *EXCLUDE).split(b"\0")
-    state = {
-        "head": git("rev-parse", "--symbolic-full-name", "HEAD") + git("rev-parse", "HEAD"),
-        "refs": git("for-each-ref", "refs/heads", "refs/tags", "refs/stash"),
-        "index": git("ls-files", "--stage", "-z", *EXCLUDE),
-        "files": files({os.fsdecode(p) for p in listed if p}),
-        "git-config": files([os.path.join(common, "config")]),
-        "git-hooks": files([os.path.join(hooks, n) for n in os.listdir(hooks)] if os.path.isdir(hooks) else []),
-    }
-    for name, data in state.items():
-        print(f"{name}: {hashlib.sha256(data).hexdigest()}")
+    for name, digest in repository_state(os.fsdecode(git(".", "rev-parse", "--show-toplevel")).rstrip("\n")).items():
+        print(f"{name}: {digest}")
     return 0
 
 

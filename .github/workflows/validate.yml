@@ -34,6 +34,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Codex files are up to date
+        run: python scripts/build_codex.py --check
       - name: Load-simulation engine tests
         run: python -m unittest discover -s tests -v
       - name: Tools parse their CLI
@@ -45,4 +47,6 @@ jobs:
           python ../../task-metrics/scripts/task_log.py --help > /dev/null
           python ../../ui-context/scripts/scan_ui.py --help > /dev/null
           python ../../project-context/scripts/scan_harness.py --help > /dev/null
+          python ../../../codex/skills/codex-setup/scripts/install_agents.py --help > /dev/null
+          python ../../../codex/skills/codex-setup/scripts/tree_state.py > /dev/null
           node ../../visual-verify/scripts/ui_check.mjs --help > /dev/null

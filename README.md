@@ -272,11 +272,13 @@ Then, inside Codex:
 2. Open `/hooks` and trust the two dev-squad hooks, if you use project context packs. Untrusted hooks do not run.
 3. Start a new session and use the workflows as skills: `/dev-squad:review` becomes `$dev-squad:review`, `/dev-squad:feature` becomes `$dev-squad:feature`, and so on.
 
+To update: `codex plugin marketplace upgrade agents-squad-team`, then `codex plugin add dev-squad@agents-squad-team`, then `$dev-squad:codex-setup` again. To remove: ask `$dev-squad:codex-setup` to uninstall the agents **first**, then run `codex plugin remove dev-squad@agents-squad-team`. Agent files that you edited or copied are never overwritten or deleted.
+
 What is different on Codex:
 
 - **The orchestrator is not a separate agent.** Codex sub-agents cannot spawn agents, so the main session coordinates (`$dev-squad:squad`).
-- **Read-only agents are read-only by instruction only.** Codex 0.180 runs sub-agents in the session's own sandbox and ignores `sandbox_mode` in an agent file. `$dev-squad:review` therefore compares the working tree before and after the reviewers run, and decides NOT READY if source files changed.
-- **A project's `.codex/` can replace a squad agent** of the same name without any notice. Every workflow first runs `install_agents.py --check`, which reports this, so that a branch under review cannot swap its own reviewer.
+- **Read-only agents are read-only by instruction only.** Codex 0.180 runs sub-agents in the session's own sandbox and ignores `sandbox_mode` in an agent file. The workflows therefore compare the repository before and after reviewers run (`tree_state.py`: commits, index, tracked and untracked files, Git config and hooks). Git-ignored files and anything outside the repository are not compared.
+- **A project's `.codex/` can replace or steer squad agents** without any notice. Every workflow that uses agents first runs `install_agents.py --check`, which reports project files that redefine a squad role, load instructions from elsewhere, or cannot be verified. This lowers the risk but cannot remove it: Codex loads agents when the session starts. **Review untrusted branches from a session started on a trusted checkout**, and start a new session after switching branches.
 - **Agents use your session's model.** The `opus`/`sonnet` choices apply to Claude Code only.
 - **Not covered:** `$dev-squad:audit` reads Claude Code transcripts, not Codex history, and a project's `.claude/agents/` cannot be launched.
 - **ChatGPT on the web is not a tested target.** The workflows need a repository, a shell and sub-agents.

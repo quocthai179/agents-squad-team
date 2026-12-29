@@ -9,6 +9,7 @@ The files in agents/ and commands/ are the only source: never edit a generated f
 exits 1 when a generated file is missing, stale or left over (CI runs it).
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -42,17 +43,22 @@ COMMAND_NOTES = """\
 This workflow is shared with Claude Code. On Codex:
 
 - `<arguments>` is what the user wrote together with this skill. It may be empty.
-- `<plugin>` is the plugin root, three directories above this `SKILL.md`. "The `x` skill" is the plugin skill `dev-squad:x`; its `<x skill>` directory is `<plugin>/skills/x`.
-- **Sub-agents are part of this workflow.** Where a step names a `dev-squad:<name>` agent, spawn it: `spawn_agent` with that exact `agent_type`, a self-contained brief as the message and no forked context. Spawn parallel steps together, wait for all of them with long timeouts, and close each agent once you have its report.
-- **Before the first spawn**, run `python3 <plugin>/codex/skills/codex-setup/scripts/install_agents.py --check` from the repository. If it fails, or `spawn_agent` does not list the role, stop and show the user its output: they need `$dev-squad:codex-setup`. Never do an agent's job yourself or with a `default` agent and present it as that agent's work.
-- You are the orchestrator. `dev-squad:orchestrator` is not a role here, because sub-agents cannot spawn agents.
-- A project's `.claude/agents/` cannot be spawned on Codex. If `.squad/project/agents.md` calls for one, skip it and say so in your summary.
+- `<plugin>` is the plugin root, the directory `../../..` relative to the one that holds this `SKILL.md`. "The `x` skill" is the plugin skill `dev-squad:x`; its `<x skill>` directory is `<plugin>/skills/x`.
+{spawn}- A project's `.claude/agents/` cannot be spawned on Codex. If `.squad/project/agents.md` calls for one, skip it and say so in your summary.
 - Anything about `~/.claude/projects` transcripts, `claude plugin` or `claude mcp` covers Claude Code only. If it is missing here, say "no data" instead of guessing.
+"""
+
+SPAWN_NOTES = """\
+- **Sub-agents are part of this workflow.** Where a step names a `dev-squad:<name>` agent, spawn it: `spawn_agent` with that exact `agent_type`, a self-contained brief as the message and no forked context. Spawn parallel steps together, wait for all of them with long timeouts, and close each agent once you have its report.
+- **Before the first spawn**, run `python3 <plugin>/codex/skills/codex-setup/scripts/install_agents.py --check` from the directory where this session was started. If it fails, or `spawn_agent` does not list the role, stop and show the user its output: they need `$dev-squad:codex-setup`, or must decide about the project files it names. Agents load at session start, so if the branch was switched since then, ask the user to start a new session first. Never do an agent's job yourself or with a `default` agent and present it as that agent's work.
+- You are the orchestrator. `dev-squad:orchestrator` is not a role here, because sub-agents cannot spawn agents.
+- **`code-reviewer`, `security-auditor` and `design-reviewer` are read-only by instruction only**, because Codex sub-agents inherit this session's sandbox. Run `python3 <plugin>/codex/skills/codex-setup/scripts/tree_state.py` just before you spawn them and again when they finish, with no writing agent running in between and before you save any report. If the output differs, tell the user first, treat the review as failed, and do not revert anything without their agreement.
 """
 
 EXTRA_COMMAND_NOTES = {
     "review": """\
-- **Reviewers are read-only by instruction only.** Codex sub-agents inherit this session's sandbox, so check them: record `git status --porcelain=v1 -uall`, `git rev-parse HEAD` and `git diff HEAD | git hash-object --stdin` before you spawn the reviewers and compare after they finish, before you write any report. If anything outside `.squad/` changed, say so at the top of the merged report, decide NOT READY, and do not revert it without the user's agreement.
+- If `tree_state.py` differs after the reviewers ran, put that at the top of the merged report and decide NOT READY.
+- Compare the project's Codex configuration with the base branch: `git diff --stat <base> -- ':(top,glob,icase)**/.codex/**'` and `git status --porcelain -- ':(top,glob,icase)**/.codex/**'`. It can steer the reviewers, so any change is a 🔴 finding until the user has looked at it.
 - Skip the project reviewers of step 2 entirely (`.claude/agents/` checks included) and report "project reviewers not run on Codex" as a non-blocking note.
 """,
     "audit": """\
@@ -66,9 +72,11 @@ AGENT_NOTES = """\
 You are the `dev-squad:{name}` sub-agent. These instructions are shared with Claude Code. On Codex:
 
 - Tool names map to what you have: Read, Grep and Glob are shell commands (`rg`, `sed -n`), Write and Edit are `apply_patch`, Bash is `exec_command`, WebSearch and WebFetch are web search. If you have no equivalent, or the sandbox blocks a command, report it as not verified. Never work around the sandbox.
+- Never push, tag, or open or update an MR/PR. Commit only if the brief tells you to.
 - Continuing to read a command that is still running with `write_stdin` is not polling; do it with long yield times.
 - "The `x` skill" is the plugin skill `dev-squad:x`, and `<x skill>` or `<skill>` is the directory that holds its `SKILL.md`.
 {extra}"""
+NO_SHELL_NOTE = "- On Claude Code you have no shell. Here, use it only to read and search files.\n"
 READ_ONLY_NOTE = "- **You are read-only.** The sandbox may allow writes; do not use them. Never create, change or delete a file in the repository, and never change git state.\n"
 PRELOAD_NOTE = "- Before you start, read the `SKILL.md` of {skills}. Claude Code preloads them; Codex does not.\n"
 
@@ -108,13 +116,20 @@ def port(text, path):
     return text
 
 
+def specialists():
+    names = (os.path.splitext(n)[0] for n in os.listdir(os.path.join(PLUGIN, "agents")) if n.endswith(".md"))
+    return sorted(set(names) - MAIN_ONLY_AGENTS)
+
+
 def build_command(name, text, path):
     meta, body = split_frontmatter(text, path)
     out = ["---", f"name: {name}", f"description: {json.dumps(port(meta['description'], path), ensure_ascii=False)}",
            "---", "", f"<!-- {MARK.format(src=f'commands/{name}.md')} -->"]
     if meta.get("argument-hint"):
         out += ["", f"Usage: `$dev-squad:{name} {meta['argument-hint']}`"]
-    return "\n".join(out) + "\n\n" + COMMAND_NOTES + EXTRA_COMMAND_NOTES.get(name, "") + "\n## Workflow\n\n" + port(body, path)
+    spawns = any(f"dev-squad:{agent}" in body for agent in specialists())
+    notes = COMMAND_NOTES.replace("{spawn}", SPAWN_NOTES if spawns else "")
+    return "\n".join(out) + "\n\n" + notes + EXTRA_COMMAND_NOTES.get(name, "") + "\n## Workflow\n\n" + port(body, path)
 
 
 def build_agent(name, text, path):
@@ -122,18 +137,22 @@ def build_agent(name, text, path):
     tools = [t.strip() for t in meta.get("tools", "").split(",") if t.strip()]
     read_only = bool(tools) and not {"Write", "Edit"} & set(tools)
     extra = READ_ONLY_NOTE if read_only and name != "design-reviewer" else ""
+    if tools and "Bash" not in tools:
+        extra += NO_SHELL_NOTE
     if meta.get("skills"):
         extra += PRELOAD_NOTE.format(skills=" and ".join(f"`{s}`" for s in meta["skills"]))
     instructions = AGENT_NOTES.format(name=name, extra=extra) + "\n" + port(body, path)
     if "'''" in instructions or re.search(r"[\x00-\x08\x0b-\x1f\x7f]", instructions):
         raise SystemExit(f"{path}: text cannot be written as a TOML literal string")
-    lines = [f"# {MARK.format(src=f'agents/{name}.md')}",
-             f"name = {json.dumps('dev-squad:' + name)}",
+    lines = [f"name = {json.dumps('dev-squad:' + name)}",
              f"description = {json.dumps(port(meta['description'], path), ensure_ascii=False)}"]
     if extra.startswith(READ_ONLY_NOTE):
         lines += ["# Codex 0.180 ignores this for sub-agents (they inherit the session's sandbox); it states the intent.",
                   'sandbox_mode = "read-only"']
-    return "\n".join(lines) + f"\ndeveloper_instructions = '''\n{instructions}'''\n"
+    content = "\n".join(lines) + f"\ndeveloper_instructions = '''\n{instructions}'''\n"
+    # install_agents.py uses the hash to tell a shipped file from one the user edited
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return f"# {MARK.format(src=f'agents/{name}.md')}\n# sha256: {digest}\n{content}"
 
 
 def build_manifest():

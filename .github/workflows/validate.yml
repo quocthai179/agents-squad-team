@@ -48,4 +48,5 @@ jobs:
           python ../../ui-context/scripts/scan_ui.py --help > /dev/null
           python ../../project-context/scripts/scan_harness.py --help > /dev/null
           python ../../../codex/skills/codex-setup/scripts/install_agents.py --help > /dev/null
+          python ../../../codex/skills/codex-setup/scripts/tree_state.py > /dev/null
           node ../../visual-verify/scripts/ui_check.mjs --help > /dev/null

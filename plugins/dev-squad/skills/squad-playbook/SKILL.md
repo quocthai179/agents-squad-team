@@ -30,10 +30,11 @@ description: Playbook for working with the dev-squad agent team — which specia
 
 Subagents cannot launch other subagents. Orchestration (the pipelines below) therefore runs from the main session — via the `/dev-squad:*` commands or by following this playbook — or with the orchestrator as the main agent (`claude --agent dev-squad:orchestrator`).
 
-**On OpenAI Codex** the same agents, skills and rules apply, with three differences:
+**On OpenAI Codex** the same agents, skills and rules apply, with these differences:
 - Commands are skills: read `/dev-squad:<name>` as `$dev-squad:<name>`. Agents are spawned with `spawn_agent` and `agent_type: dev-squad:<name>`, without forked context. There is no `dev-squad:orchestrator` role: the main session orchestrates, via `$dev-squad:squad`.
-- The agents must be installed once, and again after each plugin update, with `$dev-squad:codex-setup`.
-- Read-only agents are read-only by instruction only, because sub-agents inherit the session's sandbox. `$dev-squad:review` compares the working tree before and after.
+- The agents must be installed once, and again after each plugin update, with `$dev-squad:codex-setup`. Before the first spawn, run its `scripts/install_agents.py --check`; if it fails, stop and show the user.
+- Read-only agents are read-only by instruction only, because sub-agents inherit the session's sandbox. Compare the output of `scripts/tree_state.py` (`codex-setup` skill) before and after they run.
+- Project agents from `.claude/agents/` (`consult-before`, `run-alongside`, `replaces`) cannot be launched: skip them and say so.
 
 ## Pipelines
 

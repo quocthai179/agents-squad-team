@@ -12,10 +12,7 @@ Usage: `$dev-squad:commit-msg [extra context, e.g. "why: customer report", or a 
 This workflow is shared with Claude Code. On Codex:
 
 - `<arguments>` is what the user wrote together with this skill. It may be empty.
-- `<plugin>` is the plugin root, three directories above this `SKILL.md`. "The `x` skill" is the plugin skill `dev-squad:x`; its `<x skill>` directory is `<plugin>/skills/x`.
-- **Sub-agents are part of this workflow.** Where a step names a `dev-squad:<name>` agent, spawn it: `spawn_agent` with that exact `agent_type`, a self-contained brief as the message and no forked context. Spawn parallel steps together, wait for all of them with long timeouts, and close each agent once you have its report.
-- **Before the first spawn**, run `python3 <plugin>/codex/skills/codex-setup/scripts/install_agents.py --check` from the repository. If it fails, or `spawn_agent` does not list the role, stop and show the user its output: they need `$dev-squad:codex-setup`. Never do an agent's job yourself or with a `default` agent and present it as that agent's work.
-- You are the orchestrator. `dev-squad:orchestrator` is not a role here, because sub-agents cannot spawn agents.
+- `<plugin>` is the plugin root, the directory `../../..` relative to the one that holds this `SKILL.md`. "The `x` skill" is the plugin skill `dev-squad:x`; its `<x skill>` directory is `<plugin>/skills/x`.
 - A project's `.claude/agents/` cannot be spawned on Codex. If `.squad/project/agents.md` calls for one, skip it and say so in your summary.
 - Anything about `~/.claude/projects` transcripts, `claude plugin` or `claude mcp` covers Claude Code only. If it is missing here, say "no data" instead of guessing.
 

@@ -2,7 +2,7 @@
 
 ![Agents Squad Team — 16 specialized agents and 14 workflow commands for Claude Code](assets/marketing/hero-banner.png)
 
-A **Claude Code** plugin that gives you a development squad of **18 specialized agents** (one coordinating lead and 17 specialists) and **19 workflow commands** covering the software development lifecycle: requirements → design → task planning → implementation → testing → review → security → performance → database migrations → release → incident response → dependency upgrades. It also includes an agent that audits the squad itself, and a way to make the squad **learn each project's own rules and agents** without changing the plugin.
+A plugin for **Claude Code** and **OpenAI Codex** that gives you a development squad of **18 specialized agents** (one coordinating lead and 17 specialists) and **19 workflow commands** covering the software development lifecycle: requirements → design → task planning → implementation → testing → review → security → performance → database migrations → release → incident response → dependency upgrades. It also includes an agent that audits the squad itself, and a way to make the squad **learn each project's own rules and agents** without changing the plugin.
 
 ## Meet the squad
 
@@ -257,6 +257,30 @@ claude --plugin-dir ./agents-squad-team/plugins/dev-squad
 }
 ```
 
+## Using the squad on OpenAI Codex
+
+The same plugin works in Codex. Tested with Codex CLI 0.180.0:
+
+```bash
+codex plugin marketplace add quocthai179/agents-squad-team
+codex plugin add dev-squad@agents-squad-team
+```
+
+Then, inside Codex:
+
+1. Run `$dev-squad:codex-setup`. Codex plugins cannot ship custom agents, so this copies the 17 specialists to `~/.codex/agents/`. Run it again after every plugin update.
+2. Open `/hooks` and trust the two dev-squad hooks, if you use project context packs. Untrusted hooks do not run.
+3. Start a new session and use the workflows as skills: `/dev-squad:review` becomes `$dev-squad:review`, `/dev-squad:feature` becomes `$dev-squad:feature`, and so on.
+
+What is different on Codex:
+
+- **The orchestrator is not a separate agent.** Codex sub-agents cannot spawn agents, so the main session coordinates (`$dev-squad:squad`).
+- **Read-only agents are read-only by instruction only.** Codex 0.180 runs sub-agents in the session's own sandbox and ignores `sandbox_mode` in an agent file. `$dev-squad:review` therefore compares the working tree before and after the reviewers run, and decides NOT READY if source files changed.
+- **A project's `.codex/` can replace a squad agent** of the same name without any notice. Every workflow first runs `install_agents.py --check`, which reports this, so that a branch under review cannot swap its own reviewer.
+- **Agents use your session's model.** The `opus`/`sonnet` choices apply to Claude Code only.
+- **Not covered:** `$dev-squad:audit` reads Claude Code transcripts, not Codex history, and a project's `.claude/agents/` cannot be launched.
+- **ChatGPT on the web is not a tested target.** The workflows need a repository, a shell and sub-agents.
+
 ## Usage
 
 **Delegate an entire workflow with a command:**
@@ -352,9 +376,12 @@ You can commit `.squad/` to share planning history with your team, or add it to 
 agents-squad-team/
 ├── .claude-plugin/marketplace.json     # marketplace definition
 ├── .github/workflows/validate.yml      # CI: plugin validation + unit tests
+├── scripts/build_codex.py             # generates the Codex files from agents/ and commands/
 ├── tests/                             # unit tests: load simulation, transcript miner, task log, scan_ui, ui_check, diff guard, project context, prompt lint
 └── plugins/dev-squad/
     ├── .claude-plugin/plugin.json      # plugin manifest
+    ├── .codex-plugin/plugin.json       # Codex manifest (generated)
+    ├── codex/                          # Codex agents and command skills (generated) + skills/codex-setup/ (hand-written)
     ├── agents/                         # 18 agents
     ├── commands/                       # 19 workflow commands
     ├── hooks/hooks.json                # SessionStart/SubagentStart: hand out the project context pack
@@ -379,6 +406,7 @@ agents-squad-team/
 claude plugin validate --strict .
 claude plugin validate --strict plugins/dev-squad
 claude --plugin-dir plugins/dev-squad plugin details dev-squad
+python3 scripts/build_codex.py --check   # Codex files match the source
 python3 -m unittest discover -s tests
 ```
 

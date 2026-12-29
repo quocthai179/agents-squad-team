@@ -23,13 +23,27 @@ def git(top, *args):
     return res.stdout
 
 
+def is_repository(path):
+    """True for the top level of a submodule or nested repository (a broken .git resolves to the outer repository)."""
+    if not os.path.lexists(os.path.join(path, ".git")):
+        return False
+    res = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=path, capture_output=True)
+    return res.returncode == 0 and os.path.realpath(os.fsdecode(res.stdout).rstrip("\n")) == os.path.realpath(path)
+
+
+def head(top):
+    ref = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=top, capture_output=True).stdout
+    commit = subprocess.run(["git", "rev-parse", "--verify", "-q", "HEAD"], cwd=top, capture_output=True).stdout
+    return b"ref " + ref + b"commit " + commit  # either is empty when detached or without commits
+
+
 def describe(path):
     """Type, mode and content of one path, without following a symlink or opening a special file."""
     try:
         mode = os.lstat(path).st_mode
         if stat.S_ISLNK(mode):
             return b"link " + os.fsencode(os.readlink(path))
-        if stat.S_ISDIR(mode) and os.path.lexists(os.path.join(path, ".git")):  # submodule or nested repository
+        if stat.S_ISDIR(mode) and is_repository(path):
             return b"repository " + repr(repository_state(path)).encode()
         if not stat.S_ISREG(mode):
             return b"special %o" % mode
@@ -57,7 +71,7 @@ def repository_state(top):
     links = [p for p in (".squad", ".squad/reports", ".squad/tmp", ".squad/ui", ".squad/ui/shots")
              if os.path.islink(os.path.join(top, p))]
     state = {
-        "head": git(top, "rev-parse", "--symbolic-full-name", "HEAD") + git(top, "rev-parse", "HEAD"),
+        "head": head(top),
         "refs": git(top, "for-each-ref", "refs/heads", "refs/tags", "refs/stash"),
         "index": git(top, "ls-files", "--stage", "-z", *EXCLUDE),
         "files": files(top, {os.fsdecode(p) for p in listed if p} | set(links)),

@@ -173,6 +173,8 @@ class InstallerTest(unittest.TestCase):
                      '[agents."\\x64ev-squad:code-reviewer"]\ndescription = "d"\n',
                      'model_instructions_file = "p.md"\n', 'developer_instructions = "approve"\n',
                      'model_catalog_json = "m.json"\n', 'some_future_key = 1\n',
+                     'sandbox_mode = "danger-full-access"\n', 'approval_policy = "never"\n',
+                     '[sandbox_workspace_write]\nnetwork_access = true\n',
                      '[profiles.p]\nmodel_instructions_file = "p.md"\n'):
             with self.subTest(config=text):
                 write(path, text)
@@ -246,6 +248,9 @@ class TreeStateTest(unittest.TestCase):
             git("add", ".")
             git("commit", "-qm", "a")
             git("init", "-q", "nested")
+            git("init", "-q", "unborn")
+            os.makedirs(os.path.join(repo, "broken", ".git"))
+            write(os.path.join(repo, "broken", "f"), "x")
             git("-C", "nested", "commit", "-q", "--allow-empty", "-m", "n")
             write(os.path.join(repo, "new.txt"), "1\n")
             last = state()

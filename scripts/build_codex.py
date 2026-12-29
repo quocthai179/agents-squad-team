@@ -52,12 +52,12 @@ SPAWN_NOTES = """\
 - **Sub-agents are part of this workflow.** Where a step names a `dev-squad:<name>` agent, spawn it: `spawn_agent` with that exact `agent_type`, a self-contained brief as the message and no forked context. Spawn parallel steps together, wait for all of them with long timeouts, and close each agent once you have its report.
 - **Before the first spawn**, run `python3 <plugin>/codex/skills/codex-setup/scripts/install_agents.py --check` from the directory where this session was started. If it fails, or `spawn_agent` does not list the role, stop and show the user its output: they need `$dev-squad:codex-setup`, or must decide about the project files it names. Agents load at session start, so if the branch was switched since then, ask the user to start a new session first. Never do an agent's job yourself or with a `default` agent and present it as that agent's work.
 - You are the orchestrator. `dev-squad:orchestrator` is not a role here, because sub-agents cannot spawn agents.
-- **`code-reviewer`, `security-auditor` and `design-reviewer` are read-only by instruction only**, because Codex sub-agents inherit this session's sandbox. Run `python3 <plugin>/codex/skills/codex-setup/scripts/tree_state.py` just before you spawn them and again when they finish, with no writing agent running in between and before you save any report. If the output differs, tell the user first, treat the review as failed, and do not revert anything without their agreement.
+- **`code-reviewer`, `security-auditor` and `design-reviewer` are read-only by instruction only**, because Codex sub-agents inherit this session's sandbox. Run `python3 <plugin>/codex/skills/codex-setup/scripts/tree_state.py` just before you spawn them and again when they finish, with no writing agent running in between and before you save any report. If the output differs, or either run fails, tell the user first, treat the review as failed, and do not revert anything without their agreement.
 """
 
 EXTRA_COMMAND_NOTES = {
     "review": """\
-- If `tree_state.py` differs after the reviewers ran, put that at the top of the merged report and decide NOT READY.
+- If `tree_state.py` differs or fails after the reviewers ran, put that at the top of the merged report and decide NOT READY.
 - Compare the project's Codex configuration with the base branch: `git diff --stat <base> -- ':(top,glob,icase)**/.codex' ':(top,glob,icase)**/.codex/**'` and `git status --porcelain -- ':(top,glob,icase)**/.codex' ':(top,glob,icase)**/.codex/**'`. It can steer the reviewers, so any change is a 🔴 finding until the user has looked at it.
 - Skip the project reviewers of step 2 entirely (`.claude/agents/` checks included) and report "project reviewers not run on Codex" as a non-blocking note.
 """,
